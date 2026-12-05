@@ -16,12 +16,14 @@
 /* Each home-screen app gets its own manifest before anything else loads:
    ?admin = Team app (red O, "Bond Rewards"), ?s=<store> = Salon app (black O, "BR - <store>") */
 (function(){try{
-  var q=new URLSearchParams(location.search),b=location.origin+location.pathname,s=q.get("s");
-  if(!s&&!q.has("admin"))return;
+  var q=new URLSearchParams(location.search),dir=location.origin+location.pathname.replace(/[^/]*$/,""),demo=/demo\.html$/.test(location.pathname),s=q.get("s");
+  var teamPage=q.has("admin")||/team\.html$/.test(location.pathname);
+  if(!s&&(!teamPage||q.has("guide")))return;
   var team=!s,nm=null;try{nm=s&&localStorage.getItem("obr_sname_"+s);}catch(e){}
-  var label=team?"Bond Rewards":"BR - "+(nm||"Salon"),start=team?b+"?admin":b+"?s="+encodeURIComponent(s),pre=team?"team":"icon";
-  var ab=function(f){return new URL(f,b).href;};
-  var m={name:label,short_name:label,start_url:start,id:start,scope:b,display:"standalone",background_color:"#F6F4F2",theme_color:"#F6F4F2",
+  var tu=demo?dir+"demo.html?admin":dir+"team.html";
+  var label=team?"Bond Rewards":"BR - "+(nm||"Salon"),start=team?tu:dir+(demo?"demo.html":"")+"?s="+encodeURIComponent(s),pre=team?"team":"icon";
+  var ab=function(f){return new URL(f,dir).href;};
+  var m={name:label,short_name:label,start_url:start,id:start,scope:team&&!demo?tu:dir,display:"standalone",background_color:"#F6F4F2",theme_color:"#F6F4F2",
     icons:[{src:ab(pre+"-192.png"),sizes:"192x192",type:"image/png"},{src:ab(pre+"-512.png"),sizes:"512x512",type:"image/png"},{src:ab(pre+"-maskable-512.png"),sizes:"512x512",type:"image/png",purpose:"maskable"}]};
   var l=document.createElement("link");l.rel="manifest";l.id="manifest";l.href="data:application/manifest+json,"+encodeURIComponent(JSON.stringify(m));document.head.appendChild(l);
   document.querySelector('link[rel="apple-touch-icon"]').href=team?"team-touch-icon.png":"apple-touch-icon.png";
@@ -2504,6 +2506,7 @@ input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible,te
 .splash.out{opacity:0;pointer-events:none}
 .splash video{width:min(100%,960px);max-height:70vh;border-radius:20px;object-fit:cover;background:#fff}
 .splash .btn{min-width:160px}
+.basket{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:15;background:var(--black);color:var(--white);border-radius:999px;padding:8px 8px 8px 20px;display:flex;align-items:center;gap:14px;box-shadow:0 8px 30px rgba(0,0,0,.25);white-space:nowrap;animation:up .25s}
 .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--black);color:var(--white);padding:12px 18px;border-radius:999px;font-size:.875rem;z-index:40;max-width:90vw;animation:up .25s}
 .kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:14px}
 @media(min-width:760px){.kpis{grid-template-columns:repeat(4,1fr)}}
@@ -2619,6 +2622,19 @@ function obrExclude(st, day) {
   var ex = (st.focus || []).slice();
   if (st.flash && st.flash.date === day && st.flash.code) ex.push(st.flash.code);
   return ex;
+}
+/* biggest sale: the till slip with the most products on it (or, without slips, one person's busiest day) */
+function obrBiggest(sales, slipIdx, sid) {
+  var g = {};
+  sales.forEach(function (x) {
+    if (x.s !== sid || x.v || /^adjust/.test(x.c)) return;
+    var day = obrDay(x.ts), k = slipIdx[x.id] ? 'slip:' + slipIdx[x.id] : 'day:' + x.k + ':' + day;
+    var o = g[k] || (g[k] = { name: x.n, count: 0, day: day, slip: !!slipIdx[x.id] });
+    o.count++;
+  });
+  var best = null;
+  Object.keys(g).forEach(function (k) { var o = g[k]; if (!best || o.count > best.count || (o.count === best.count && o.slip && !best.slip)) best = o; });
+  return best;
 }
 function obrStats(sales, claims, sid, isSvc) {
   var by = {}, T = { units: 0, points: 0, sunits: 0, spoints: 0 }, last = '', prod = {}, today = obrToday(),
@@ -2760,9 +2776,9 @@ function obrHandle(db, req) {
       r = role(); return r ? { ok: true, role: r } : fail('That PIN is not right.');
     case 'admin':
       r = role(); if (!r) return fail('That PIN is not right.');
-      var sales = db.sales(), claims = db.claims(), isSvc = obrSvcTest(db.products());
+      var sales = db.sales(), claims = db.claims(), isSvc = obrSvcTest(db.products()), sidx = db.slipIndex();
       return { ok: true, role: r, today: obrToday(), products: db.products(),
-        stores: db.stores().map(function (s) { return { store: s, stats: obrStats(sales, claims, s.id, isSvc) }; }) };
+        stores: db.stores().map(function (s) { var st8 = obrStats(sales, claims, s.id, isSvc); st8.biggest = obrBiggest(sales, sidx, s.id); return { store: s, stats: st8 }; }) };
     case 'confirm':
       r = role(); if (!r) return fail('That PIN is not right.');
       st = find(req.s); if (!st) return fail('Store not found.');
@@ -2876,10 +2892,14 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString
 const bonds = n => n + (Math.abs(n) === 1 ? " Bond" : " Bonds");
 const rand = a => a[Math.random() * a.length | 0];
 const rands = n => "R" + Math.round(n).toLocaleString("en-ZA");
-const base = () => location.origin + location.pathname;
+const DIR = location.origin + location.pathname.replace(/[^/]*$/, "");
+const PAGE = /demo\.html$/.test(location.pathname) ? "demo.html" : "";
+const base = () => DIR + PAGE;                                            // home page
+const teamUrl = () => PAGE ? base() + "?admin" : DIR + "team.html";        // the Team app lives on its own page
+const onTeamPage = () => /team\.html$/.test(location.pathname);
 const storeUrl = id => base() + "?s=" + encodeURIComponent(id);
 const imgTag = (p, cls) => { const src = imgOf(p); return src ? `<img src="${src}" alt="" loading="lazy" decoding="async"${cls ? ` class="${cls}"` : ""}>` : ""; };
-function toast(msg){ const t = document.createElement("div"); t.className = "toast"; t.setAttribute("role","status"); t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 3800); }
+function toast(msg){ const t = document.createElement("div"); t.className = "toast"; t.setAttribute("role","status"); t.textContent = msg; if (document.querySelector(".basket")) t.style.bottom = "calc(96px + env(safe-area-inset-bottom))"; document.body.appendChild(t); setTimeout(() => t.remove(), 3800); }
 
 /* ---------- data layer: Google Sheet, or this device in demo mode ---------- */
 function demoDb(){
@@ -3122,11 +3142,11 @@ async function doInstall(){
    a Salon app (black O) always opens that salon's page */
 function setManifest(kind, title){
   try {
-    const team = kind === "team", abs = f => new URL(f, base()).href;
-    const start = team ? base() + "?admin" : storeUrl(S.id), pre = team ? "team" : "icon";
+    const team = kind === "team", abs = f => new URL(f, DIR).href;
+    const start = team ? teamUrl() : storeUrl(S.id), pre = team ? "team" : "icon";
     const label = team ? "Bond Rewards" : "BR - " + (title || "Salon");
     const m = {name: label, short_name: label,
-      start_url: start, scope: base(), id: start, display: "standalone", background_color: "#F6F4F2", theme_color: "#F6F4F2",
+      start_url: start, scope: team && !PAGE ? teamUrl() : DIR, id: start, display: "standalone", background_color: "#F6F4F2", theme_color: "#F6F4F2",
       icons: [{src: abs(pre + "-192.png"), sizes: "192x192", type: "image/png"}, {src: abs(pre + "-512.png"), sizes: "512x512", type: "image/png"},
               {src: abs(pre + "-maskable-512.png"), sizes: "512x512", type: "image/png", purpose: "maskable"}]};
     let l = $("#manifest"); if (!l) { l = document.createElement("link"); l.rel = "manifest"; l.id = "manifest"; document.head.appendChild(l); }
@@ -3155,7 +3175,7 @@ function renderLanding(){
         <p class="eyebrow muted" style="margin:0 0 16px">The OLAPLEX SA incentive for Bond Specialists</p>
         <h1>Every Sale<br>Builds a Bond.</h1>
         <p class="lead">Log what you sell, earn Bonds, climb three levels and unlock rewards. Science in the chair, results at the till.</p>
-        <div class="acts" style="margin-top:26px"><a class="btn" href="?guide">Product guide</a><a class="btn ghost" href="?admin">Team dashboard</a></div>
+        <div class="acts" style="margin-top:26px"><a class="btn" href="?guide">Product guide</a><a class="btn ghost" href="${esc(teamUrl())}">Team dashboard</a></div>
       </div>
       <div class="vid"><video id="hero" muted loop playsinline preload="metadata" poster="${POSTER}" aria-label="OLAPLEX campaign film"><source src="landing.mp4" type="video/mp4"></video><span class="label eyebrow">Shape Set&trade; &middot; Bond Technology</span></div>
     </section>
@@ -3206,7 +3226,7 @@ function pairsHtml(all){
   return rows.length ? `<p class="eyebrow muted" style="margin:18px 0 0">If they buy &rarr; recommend</p><div class="pairs">${rows.join("")}</div>` : "";
 }
 function renderGuidePage(){
-  $("#app").innerHTML = topbar("", {back: isTeam() ? {href: base() + "?admin", label: "Dashboard"} : {href: base(), label: "Home"}}) + `<main class="wrap"><div class="pagehead"><p class="eyebrow muted" style="margin:0 0 10px">Education</p><h1>Product Guide</h1></div><div id="guide">${guideHtml(false)}</div></main>`;
+  $("#app").innerHTML = topbar("", {back: isTeam() ? {href: teamUrl(), label: "Dashboard"} : {href: base(), label: "Home"}}) + `<main class="wrap"><div class="pagehead"><p class="eyebrow muted" style="margin:0 0 10px">Education</p><h1>Product Guide</h1></div><div id="guide">${guideHtml(false)}</div></main>`;
 }
 function refreshGuide(){
   const box = $("#guide"); if (!box) return;
@@ -3245,7 +3265,7 @@ async function loadStore(quiet){
   try { const j = await api("store", {s:S.id}); S.store = j.store; S.stats = j.stats; ls.set("obr_sname_" + S.id, S.store.name); setManifest("salon", S.store.name);
     if ((S.store.staff || []).length && S.name && !S.store.staff.some(n => n.toLowerCase() === S.name.toLowerCase())) S.name = "";
     renderStore(); }
-  catch(e){ if (!quiet) $("#app").innerHTML = topbar("", {back: isTeam() ? {href: base() + "?admin", label: "Dashboard"} : null}) + `<main class="wrap"><div class="card"><h2>We Couldn't Open This Store</h2><p class="muted">${esc(netMsg(e))}</p><button class="btn" onclick="location.reload()">Try again</button></div></main>`; }
+  catch(e){ if (!quiet) $("#app").innerHTML = topbar("", {back: isTeam() ? {href: teamUrl(), label: "Dashboard"} : null}) + `<main class="wrap"><div class="card"><h2>We Couldn't Open This Store</h2><p class="muted">${esc(netMsg(e))}</p><button class="btn" onclick="location.reload()">Try again</button></div></main>`; }
 }
 function renderStore(){
   const st = S.store;
@@ -3302,10 +3322,10 @@ function renderStore(){
   } else {
     main += `<div id="guide">${guideHtml(true)}</div>`;
   }
-  $("#app").innerHTML = h + `<div class="layout"><aside>${side}</aside><section>${main}</section></div></main>`;
+  $("#app").innerHTML = h + `<div class="layout"><aside>${side}</aside><section>${main}</section></div></main>` + basketBar();
   window.scrollTo(0, y);
 }
-const storeNav = () => ({home: storeUrl(S.id), back: isTeam() ? {href: base() + "?admin", label: "Dashboard"} : null});
+const storeNav = () => ({home: storeUrl(S.id), back: isTeam() ? {href: teamUrl(), label: "Dashboard"} : null});
 const prodName = (code, fallback) => { const p = prod(code); return p && code !== "other" ? plabel(p) : (fallback || code); };
 function rewardsHtml(title, a, pts, who, unit, team){
   const L = lvls(a); if (!L.length) return "";
@@ -3356,7 +3376,7 @@ async function logSale(code, otherName, ctx){
   const st = S.store;
   if (code === "other") { if (!st.other) return; otherName = st.other; }
   const p = code === "other" ? Object.assign({}, OTHER, {name:otherName}) : prod(code); if (!p) return;
-  const before = ctx || snapshot();
+  const before = ctx || S.basket || snapshot();
   const pr = p.pair ? prod(p.pair) : null, pts = ptsFor(st, code), id = uid(), key = S.name.toLowerCase();
   const sv = p.cat === 4, F = sv ? "spoints" : "points", U = sv ? "sunits" : "units";
   let row = S.stats.stylists.find(x => x.key === key);                       // optimistic update
@@ -3376,18 +3396,18 @@ async function logSale(code, otherName, ctx){
       <div><h2>${rand(CHEERS)}</h2><p class="eyebrow muted" style="margin:6px 0 0">${esc(plabel(p))}</p></div></div>
     <div id="mys"></div>
     <div class="tip"><p class="eyebrow" style="margin:0 0 6px;color:var(--red)">Next upsell</p><p style="margin:0">${esc(p.tip)}</p>
-      ${pairOk ? `<div class="pair">${imgOf(pr) ? `<img src="${imgOf(pr)}" alt="">` : `<span class="noimg"></span>`}<div class="grow"><p class="eyebrow muted" style="margin:0 0 2px">Pairs with</p><b>${esc(plabel(pr))}</b></div><button class="btn sm" data-pair>Sold it too? +${ptsFor(st, pr.c)}</button></div>` : ""}</div>
+      ${pairOk ? `<div class="pair">${imgOf(pr) ? `<img src="${imgOf(pr)}" alt="">` : `<span class="noimg"></span>`}<div class="grow"><p class="eyebrow muted" style="margin:0 0 2px">Pairs with</p><b>${esc(plabel(pr))}</b></div></div>` : ""}</div>
     <p class="goal" id="goal">${goalText()}</p>
-    <div class="split" style="align-items:center"><button class="btn" data-done>Done</button><button class="link" data-undo>Logged by mistake? Undo</button></div>`,
-    async () => { await saving; renderStore(); if (!failed) { await slipPrompt(); celebrate(levelUps(before)); } });
+    <div class="acts" style="margin-top:0"><button class="btn ghost" data-more>Sold another product</button><button class="btn" data-done>Done, add slip</button></div>
+    <button class="link" data-undo>Logged by mistake? Undo</button>`,
+    async () => { await saving; if (!failed) finishSlip(); else renderStore(); });
   saving.then(() => {
     if (!o.isConnected) { if (bonus) toast("Mystery product! +1 bonus Bond."); return; }
     if (bonus) $("#mys", o).innerHTML = `<div class="mysfound"><p class="eyebrow" style="margin:0 0 4px;color:#ff9a9e">Mystery product of the day</p><b>You found it. +1 bonus Bond.</b></div>`;
     const g = $("#goal", o); if (g) g.innerHTML = goalText();
   });
   $("[data-done]", o).onclick = () => o.close();
-  const pb = $("[data-pair]", o);
-  if (pb) pb.onclick = async () => { o.remove(); await saving; if (!failed) logSale(pr.c, null, before); else renderStore(); };
+  $("[data-more]", o).onclick = async () => { o.remove(); S.basket = before; await saving; renderStore(); toast("Tap the next product on the slip."); };
   $("[data-undo]", o).onclick = async () => {
     o.remove(); await saving;
     try { const j = await api("undo", {s:S.id, id}); S.stats = j.stats; S.log = null; S.pending = S.pending.filter(x => x.id !== id); toast("Sale removed."); } catch(e){ toast(netMsg(e)); }
@@ -3426,6 +3446,17 @@ function slipSheet(items, title){       // items = [{id, name}]; resolves when d
       catch(err){ $("[data-st]", o).textContent = ""; toast(netMsg(err)); }
     };
   });
+}
+/* a slip can hold several products: log them all, then add one photo */
+async function finishSlip(){
+  const before = S.basket || null; S.basket = null;
+  renderStore(); await slipPrompt();
+  if (before) celebrate(levelUps(before));
+}
+function basketBar(){
+  if (!S.basket) return "";
+  const n = S.pending.length;
+  return `<div class="basket"><span><b>${n} product${n === 1 ? "" : "s"}</b> on this slip</span><button class="btn red sm" data-finish>Done, add slip</button></div>`;
 }
 async function slipPrompt(){
   if (!S.pending.length) return;
@@ -3487,7 +3518,7 @@ async function adminLoad(){
   catch(e){ ss.set("obr_pin", ""); A.pin = ""; renderAdminGate(netMsg(e)); }
 }
 function renderAdminGate(err){
-  $("#app").innerHTML = topbar(installBtn("Get Team app"), {home: base() + "?admin"}) + `<main class="wrap" style="max-width:560px"><div class="pagehead"><h1>Team Dashboard</h1></div><section class="card"><h2>Enter Your PIN</h2>
+  $("#app").innerHTML = topbar(installBtn("Get Team app"), {home: teamUrl()}) + `<main class="wrap" style="max-width:560px"><div class="pagehead"><h1>Team Dashboard</h1></div><section class="card"><h2>Enter Your PIN</h2>
     ${DEMO ? `<p class="muted">Demo PINs: admin 1234, rep 0000.</p>` : ""}${err ? `<p style="color:var(--red)" role="alert">${esc(err)}</p>` : ""}
     <form id="pinForm"><label for="pin">PIN</label><input id="pin" type="password" inputmode="numeric" autocomplete="off" required><div class="acts"><button class="btn">Open dashboard</button></div></form></section></main>`;
 }
@@ -3504,13 +3535,13 @@ function dueList(){
 function renderAdmin(){
   const y = window.scrollY, isAdmin = A.role === "admin", due = dueList();
   const tot = A.stores.reduce((a, x) => (a.u += x.stats.units + (x.stats.sunits || 0), a.s += x.stats.stylists.length, a.l += status(x.store) === "live" ? 1 : 0, a), {u:0, s:0, l:0});
-  let h = topbar(installBtn("Get Team app") + `<span class="chip dark">${isAdmin ? "Admin" : "Rep view"}</span>`, {home: base() + "?admin"}) + `<main class="wrap">
+  let h = topbar(installBtn("Get Team app") + `<span class="chip dark">${isAdmin ? "Admin" : "Rep view"}</span>`, {home: teamUrl()}) + `<main class="wrap">
     <div class="pagehead"><h1>Team Dashboard</h1></div>
     <div class="kpis"><div class="card"><p class="eyebrow muted" style="margin:0 0 6px">Stores</p><div class="big">${A.stores.length}</div></div>
     <div class="card"><p class="eyebrow muted" style="margin:0 0 6px">Live now</p><div class="big">${tot.l}</div></div>
     <div class="card"><p class="eyebrow muted" style="margin:0 0 6px">Sales logged</p><div class="big">${tot.u}</div></div>
     <div class="card"><p class="eyebrow muted" style="margin:0 0 6px">Bond Specialists</p><div class="big">${tot.s}</div></div></div>
-    <div class="acts">${isAdmin ? `<button class="btn" data-new>Add a store</button><button class="btn ghost" data-products>Products &amp; services</button>` : ""}<button class="btn ghost" data-refresh>Refresh</button><a class="btn ghost" href="?guide">Product guide</a></div>`;
+    <div class="acts">${isAdmin ? `<button class="btn" data-new>Add a store</button><button class="btn ghost" data-products>Products &amp; services</button>` : ""}<button class="btn ghost" data-refresh>Refresh</button><a class="btn ghost" href="${esc(base())}?guide">Product guide</a></div>`;
   const groups = {};
   A.stores.forEach(x => { if (x.store.group) (groups[x.store.group] = groups[x.store.group] || []).push(x); });
   const gk = Object.keys(groups).sort();
@@ -3524,27 +3555,31 @@ function renderAdmin(){
   h += `<section class="card"><h3>Rewards To Hand Over ${due.length ? `<span class="tag solid">${due.length}</span>` : ""}</h3>` + (due.length ? `<ul class="list">` + due.map((d, i) =>
     `<li><span class="grow"><b>${esc(d.label)}</b> &middot; ${esc(d.st.name)}<br><span class="muted" style="font-size:.875rem">Level ${d.l.n}: ${esc(d.l.r || "reward")}${d.extra || ""}</span></span><button class="btn ghost sm" data-due="${i}">Mark given</button></li>`).join("") + `</ul>`
     : `<p class="muted" style="margin:8px 0 0">Nothing outstanding.</p>`) + `</section>`;
-  h += `<p class="eyebrow cat">Stores</p>` + (A.stores.length ? `<div class="auto three">` + A.stores.map(({store:st, stats}, i) => {
-    const top = stats.stylists[0], L = lvls(st.ind), ended = status(st) === "ended";
-    return `<section class="card"><div class="split" style="align-items:flex-start"><div class="grow"><h3>${esc(st.name)}</h3><p class="muted" style="margin:6px 0 0;font-size:.875rem">${st.group ? esc(st.group) + " &middot; " : ""}${esc(st.area || "")}${st.area ? " &middot; " : ""}${stats.stylists.length} Bond Specialist${stats.stylists.length === 1 ? "" : "s"}${top ? " &middot; top: " + esc(top.name) : ""}</p></div>
-      <div style="text-align:right"><div class="num">${stats.points}</div><span class="eyebrow muted">Bonds</span></div></div>
-      <div class="meta" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:12px">${statusTag(st)}${clockPill(st)}${mysteryOn(st) ? `<span class="tag">Mystery prize</span>` : ""}${st.flash ? `<span class="tag red">Flash ${fmtDate(st.flash.date)}</span>` : ""}${ended ? `<span class="tag solid">Wrap ready</span>` : ""}</div>
-      <p style="font-size:.875rem;margin:10px 0 0">${L.map(l => `L${l.n}: ${l.t}`).join(" &middot; ") || "No levels set"}${datesText(st) ? `<br><span class="muted">${esc(datesText(st))}</span>` : ""}</p>
-      <div class="acts"><button class="btn sm" data-qr="${i}">Link &amp; QR</button><button class="btn ${ended ? "red" : "ghost"} sm" data-wrap="${i}">Owner wrap</button><button class="btn ghost sm" data-spec="${i}">Specialists</button><button class="btn ghost sm" data-tlog="${i}">Sales log</button><a class="btn ghost sm" href="${esc(storeUrl(st.id))}">Store page</a>${isAdmin ? `<button class="btn ghost sm" data-edit="${i}">Edit</button>` : ""}</div></section>`;
-  }).join("") + `</div>` : `<section class="card"><p class="muted" style="margin:0">No stores yet. ${isAdmin ? "Add your first store to get its link and QR code." : ""}</p></section>`);
+  const idx = new Map(A.stores.map((x, i) => [x, i])), singles = A.stores.filter(x => !x.store.group);
+  const gtiles = gk.map(g => { const list = groups[g], live = list.filter(x => status(x.store) === "live").length, pts = list.reduce((a, x) => a + x.stats.points, 0);
+    return `<section class="card"><div class="split" style="align-items:flex-start"><div class="grow"><p class="eyebrow muted" style="margin:0 0 6px">Group</p><h3>${esc(g)}</h3><p class="muted" style="margin:6px 0 0;font-size:.875rem">${list.length} store${list.length === 1 ? "" : "s"} &middot; ${live} live</p></div>
+      <div style="text-align:right"><div class="num">${pts}</div><span class="eyebrow muted">Bonds</span></div></div>
+      <div class="pills">${list.map(x => `<button class="btn ghost sm" data-sd="${idx.get(x)}">${esc(x.store.name)}</button>`).join("")}</div>
+      <div class="acts"><button class="btn sm" data-gqr="${esc(g)}">QR codes</button></div></section>`; });
+  const stiles = singles.map(x => storeCard(x, idx.get(x), isAdmin));
+  h += `<p class="eyebrow cat">Stores</p>` + (A.stores.length ? `<div class="auto three">` + gtiles.join("") + stiles.join("") + `</div>`
+    : `<section class="card"><p class="muted" style="margin:0">No stores yet. ${isAdmin ? "Add your first store to get its link and QR code." : ""}</p></section>`);
   $("#app").innerHTML = h + `</main>`;
   window.scrollTo(0, y);
 }
 /* new incentive: group first. A group gets a pop-up for its store names, then one shared setup */
 function newStore(){
   const groups = [...new Set(A.stores.map(x => x.store.group).filter(Boolean))];
-  const o = sheet(`<p class="eyebrow">New incentive</p><h2 style="margin:10px 0 6px">Group or Single Salon?</h2>
-    <form id="ng"><label for="ngg">Group (optional)</label><input id="ngg" type="text" maxlength="40" list="nglist" placeholder="e.g. ARC"><datalist id="nglist">${groups.map(g => `<option value="${esc(g)}">`).join("")}</datalist>
-    <p class="hint">Fill in a group to set up several stores at once. Leave it blank for one salon.</p>
-    <div class="acts"><button class="btn">Next</button><button type="button" class="link" data-x>Cancel</button></div></form>`);
+  const o = sheet(`<p class="eyebrow">New incentive</p><h2 style="margin:10px 0 14px">What Are You Setting Up?</h2>
+    <div class="auto"><button class="card tile" data-kind="single" style="margin:0;padding:20px;text-align:left"><b>Single store</b><small>One salon, with its own staff list.</small></button>
+    <button class="card tile" data-kind="group" style="margin:0;padding:20px;text-align:left"><b>Group of stores</b><small>Several stores with the same setup, e.g. ARC.</small></button></div>
+    <form id="ng" hidden><label for="ngg">Group name</label><input id="ngg" type="text" maxlength="40" list="nglist" placeholder="e.g. ARC"><datalist id="nglist">${groups.map(g => `<option value="${esc(g)}">`).join("")}</datalist>
+    <div class="acts"><button class="btn">Next</button></div></form>
+    <div class="acts"><button type="button" class="link" data-x>Cancel</button></div>`);
   $("[data-x]", o).onclick = () => o.close();
-  $("#ng", o).addEventListener("submit", e => { e.preventDefault(); const g = obrClean($("#ngg", o).value, 40); o.remove();
-    if (!g) return storeForm(null);
+  $('[data-kind="single"]', o).onclick = () => { o.remove(); storeForm(null); };
+  $('[data-kind="group"]', o).onclick = () => { $("#ng", o).hidden = false; $("#ngg", o).focus(); };
+  $("#ng", o).addEventListener("submit", e => { e.preventDefault(); const g = obrClean($("#ngg", o).value, 40); if (!g) return toast("Give the group a name."); o.remove();
     const o2 = sheet(`<p class="eyebrow">${esc(g)}</p><h2 style="margin:10px 0 6px">Which Stores?</h2>
       <label for="gst">Store names (one per line)</label><textarea id="gst" rows="6" placeholder="Sandton&#10;Rosebank&#10;Menlyn"></textarea>
       <div class="acts"><button class="btn" data-gnext>Next</button><button class="link" data-x>Cancel</button></div>`);
@@ -3563,6 +3598,19 @@ function bulkQr(stores, title){
     `</ul><div class="acts"><button class="btn ghost" data-x>Done</button></div>`);
   $("[data-x]", o).onclick = () => o.close();
   o.addEventListener("click", e => { const b = e.target.closest("[data-bq]"); if (b) qrSheet(stores[b.dataset.bq]); });
+}
+function storeCard(x, i, isAdmin){
+  const st = x.store, stats = x.stats;
+    const top = stats.stylists[0], L = lvls(st.ind), ended = status(st) === "ended";
+    return `<section class="card"><div class="split" style="align-items:flex-start"><div class="grow"><h3>${esc(st.name)}</h3><p class="muted" style="margin:6px 0 0;font-size:.875rem">${st.group ? esc(st.group) + " &middot; " : ""}${esc(st.area || "")}${st.area ? " &middot; " : ""}${stats.stylists.length} Bond Specialist${stats.stylists.length === 1 ? "" : "s"}${top ? " &middot; top: " + esc(top.name) : ""}</p></div>
+      <div style="text-align:right"><div class="num">${stats.points}</div><span class="eyebrow muted">Bonds</span></div></div>
+      <div class="meta" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:12px">${statusTag(st)}${clockPill(st)}${mysteryOn(st) ? `<span class="tag">Mystery prize</span>` : ""}${st.flash ? `<span class="tag red">Flash ${fmtDate(st.flash.date)}</span>` : ""}${ended ? `<span class="tag solid">Wrap ready</span>` : ""}</div>
+      <p style="font-size:.875rem;margin:10px 0 0">${L.map(l => `L${l.n}: ${l.t}`).join(" &middot; ") || "No levels set"}${datesText(st) ? `<br><span class="muted">${esc(datesText(st))}</span>` : ""}</p>
+      <div class="acts"><button class="btn sm" data-qr="${i}">Link &amp; QR</button><button class="btn ${ended ? "red" : "ghost"} sm" data-wrap="${i}">Owner wrap</button><button class="btn ghost sm" data-spec="${i}">Specialists</button><button class="btn ghost sm" data-tlog="${i}">Sales log</button><a class="btn ghost sm" href="${esc(storeUrl(st.id))}">Store page</a>${isAdmin ? `<button class="btn ghost sm" data-edit="${i}">Edit</button>` : ""}</div></section>`;
+}
+function storeSheet(i){
+  const isAdmin = A.role === "admin", o = sheet(storeCard(A.stores[i], i, isAdmin).replace('<section class="card">', '<section>'), null, true);
+  o.addEventListener("click", e => { if (e.target.closest("[data-edit],[data-qr],[data-wrap],[data-spec],[data-tlog]")) o.remove(); }, true);
 }
 function storeForm(st, opts){
   opts = opts || {}; const bulk = opts.bulk || null;
@@ -3709,21 +3757,24 @@ function wrapData(x){
   const profit = (stats.products || []).reduce((a, q) => a + q.units * profitOf(q.code), 0);
   const top = (stats.products || [])[0], topP = top ? prod(top.code) : null;
   const win = stats.stylists.slice().sort((a, b) => (b.points + b.spoints) - (a.points + a.spoints))[0];
+  const everyone = stats.stylists.slice().sort((a, b) => (b.points + b.spoints) - (a.points + a.spoints));
   return {st, items, profit, top, topName: top ? (topP && top.code !== "other" ? plabel(topP) : top.name) : "", topImg: topP ? imgOf(topP) : "", topPhoto: isPhoto(topP),
-    win, winBonds: win ? win.points + win.spoints : 0, people: stats.stylists.length};
+    win, winBonds: win ? win.points + win.spoints : 0, people: stats.stylists.length, everyone, biggest: stats.biggest || null};
 }
 function loadImg(src){ return new Promise(r => { if (!src) return r(null); const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = src; }); }
 function fitText(x, text, maxW, size, weight, family){
   let s = size; do { x.font = `${weight} ${s}px ${family}`; s -= 2; } while (x.measureText(text).width > maxW && s > 20); return s + 2;
 }
+function wrapHeight(d){ return 1590 + Math.min(d.everyone.length, 12) * 66 + (d.everyone.length > 12 ? 40 : 0); }
 async function drawWrap(cv, d){
-  const W = 1080, H = 1350, x = cv.getContext("2d"), SANS = '"Helvetica Neue", Helvetica, Arial, sans-serif', MONO = '"Azeret Mono", Menlo, monospace';
+  const W = 1080, H = wrapHeight(d), x = cv.getContext("2d"), SANS = '"Helvetica Neue", Helvetica, Arial, sans-serif', MONO = '"Azeret Mono", Menlo, monospace';
+  cv.width = W; cv.height = H;
   try { await document.fonts.load(`500 24px "Azeret Mono"`); } catch(e){}
   x.fillStyle = "#000"; x.fillRect(0, 0, W, H);
   x.strokeStyle = "rgba(217,25,32,.28)"; x.lineWidth = 1;
   for (let i = 0; i <= W; i += 72) { x.beginPath(); x.moveTo(i + .5, 0); x.lineTo(i + .5, H); x.stroke(); }
   for (let j = 0; j <= H; j += 72) { x.beginPath(); x.moveTo(0, j + .5); x.lineTo(W, j + .5); x.stroke(); }
-  const L = 72; x.textBaseline = "alphabetic";
+  const L = 72, R = W - 72; x.textBaseline = "alphabetic";
   x.fillStyle = "#fff"; x.font = `500 24px ${MONO}`; x.fillText("OLAPLEX SA · BOND REWARDS", L, 110);
   const tw = x.measureText("OLAPLEX SA · BOND REWARDS").width; x.fillStyle = "#D91920"; x.fillRect(L + tw + 12, 88, 14, 26);
   x.fillStyle = "#fff"; fitText(x, d.st.name, W - 2 * L, 96, 800, SANS); x.fillText(d.st.name, L, 222);
@@ -3733,23 +3784,36 @@ async function drawWrap(cv, d){
   x.fillStyle = "#BBB5AF"; x.font = `500 24px ${MONO}`; x.fillText(`BY ${d.people} BOND SPECIALIST${d.people === 1 ? "" : "S"}`, L, 540);
   block(566, "TOP PRODUCT");
   const im = await loadImg(d.topImg), textW = im ? W - 2 * L - 230 : W - 2 * L;
-  if (im) { x.save(); x.fillStyle = "#fff"; x.beginPath(); if (x.roundRect) x.roundRect(W - L - 200, 600, 200, 200, 24); else x.rect(W - L - 200, 600, 200, 200); x.fill(); x.clip();
-    if (d.topPhoto) x.drawImage(im, W - L - 200, 600, 200, 200); else x.drawImage(im, W - L - 190, 610, 180, 180); x.restore(); }
+  if (im) { x.save(); x.fillStyle = "#fff"; x.beginPath(); if (x.roundRect) x.roundRect(R - 200, 600, 200, 200, 24); else x.rect(R - 200, 600, 200, 200); x.fill(); x.clip();
+    if (d.topPhoto) x.drawImage(im, R - 200, 600, 200, 200); else x.drawImage(im, R - 190, 610, 180, 180); x.restore(); }
   x.fillStyle = "#fff"; fitText(x, d.topName || "—", textW, 60, 800, SANS); x.fillText(d.topName || "—", L, 680);
   x.fillStyle = "#BBB5AF"; x.font = `500 24px ${MONO}`; x.fillText(d.top ? `${d.top.units} SOLD` : "NO SALES LOGGED", L, 726);
-  block(830, "TOP BOND SPECIALIST");
-  x.fillStyle = "#fff"; fitText(x, d.win ? d.win.name : "—", W - 2 * L, 76, 800, SANS); x.fillText(d.win ? d.win.name : "—", L, 950);
-  x.fillStyle = "#BBB5AF"; x.font = `500 24px ${MONO}`; x.fillText(d.win ? `${d.winBonds} BONDS` : "", L, 996);
-  block(1040, "PROFIT FOR THE SALON");
-  x.fillStyle = "#D91920"; x.font = `800 116px ${SANS}`; x.fillText(rands(d.profit), L - 4, 1200);
+  block(830, "BIGGEST SALE");
+  const bg = d.biggest;
+  x.fillStyle = "#fff"; const bt = bg ? `${bg.name} · ${bg.count} product${bg.count === 1 ? "" : "s"}` : "—"; fitText(x, bt, W - 2 * L, 54, 800, SANS); x.fillText(bt, L, 940);
+  x.fillStyle = "#BBB5AF"; x.font = `500 24px ${MONO}`; x.fillText(bg ? `${bg.slip ? "ON ONE TILL SLIP" : "IN ONE DAY"} · ${fmtDate(bg.day).toUpperCase()}` : "", L, 984);
+  block(1030, "SALES BY BOND SPECIALIST");
+  let y = 1140; const rows = d.everyone.slice(0, 12), maxB = Math.max(1, ...rows.map(r => r.points + r.spoints));
+  rows.forEach((r, i) => {
+    const top = i === 0, b2 = r.points + r.spoints, items = r.units + (r.sunits || 0);
+    if (top) { x.fillStyle = "#D91920"; if (x.roundRect) { x.beginPath(); x.roundRect(L - 16, y - 44, W - 2 * L + 32, 60, 14); x.fill(); } else x.fillRect(L - 16, y - 44, W - 2 * L + 32, 60); }
+    else { x.fillStyle = "rgba(255,255,255,.10)"; x.fillRect(L, y - 30, (W - 2 * L - 260) * b2 / maxB, 8); }
+    x.fillStyle = "#fff"; fitText(x, (top ? "★ " : "") + r.name, 560, 36, top ? 800 : 700, SANS); x.fillText((top ? "★ " : "") + r.name, L, y);
+    x.font = `500 24px ${MONO}`; x.fillStyle = top ? "#fff" : "#BBB5AF"; x.textAlign = "right"; x.fillText(`${items} SOLD · ${b2} BONDS`, R, y); x.textAlign = "left";
+    y += 66;
+  });
+  if (d.everyone.length > 12) { x.fillStyle = "#BBB5AF"; x.font = `500 22px ${MONO}`; x.fillText(`+ ${d.everyone.length - 12} MORE`, L, y - 20); y += 40; }
+  if (!rows.length) { x.fillStyle = "#BBB5AF"; x.font = `500 24px ${MONO}`; x.fillText("NO SALES LOGGED YET", L, y); y += 66; }
+  y += 10; block(y, "PROFIT FOR THE SALON");
+  x.fillStyle = "#D91920"; x.font = `800 116px ${SANS}`; x.fillText(rands(d.profit), L - 4, y + 160);
   x.fillStyle = "#8a857f"; x.font = `400 20px ${MONO}`;
-  x.fillText("Estimated salon profit on OLAPLEX products and services logged,", L, 1258);
-  x.fillText("based on the OLAPLEX Profitability Guide. Exclusives not included.", L, 1288);
+  x.fillText("Estimated salon profit on OLAPLEX products and services logged,", L, y + 218);
+  x.fillText("based on the OLAPLEX Profitability Guide. Exclusives not included.", L, y + 248);
 }
 async function wrapSheet(x){
   const d = wrapData(x);
   const o = sheet(`<p class="eyebrow">Owner wrap</p><h2 style="margin:10px 0 6px">${esc(d.st.name)}</h2><p class="muted" style="margin:0 0 14px">A results image for the salon owner, sized for WhatsApp.${status(d.st) !== "ended" ? " The incentive is still running, so these are results so far." : ""}</p>
-    <canvas class="wrapimg" width="1080" height="1350"></canvas>
+    <canvas class="wrapimg" width="1080" height="${wrapHeight(d)}"></canvas>
     <div class="acts"><button class="btn red" data-share>Share on WhatsApp</button><a class="btn ghost" data-dl download="OLAPLEX-Wrap-${esc(d.st.id)}.png">Download image</a><button class="link" data-x>Close</button></div>
     <p class="hint">On a phone, Share opens WhatsApp with the image attached. On a computer, download it and attach it in WhatsApp Web.</p>`, null, true);
   const cv = $("canvas", o); await drawWrap(cv, d);
@@ -3784,9 +3848,11 @@ document.addEventListener("click", e => {
   else if ("products" in t.dataset) productsSheet();
   else if ("remove" in t.dataset) removeBond();
   else if ("shareme" in t.dataset) shareProgress();
+  else if ("finish" in t.dataset) finishSlip();
   else if (t.dataset.addslip) addSlipFor(t.dataset.addslip);
   else if (t.dataset.slip && !t.closest(".overlay")) viewSlip(t.dataset.slip);
   else if (t.dataset.tlog) teamLog(A.stores[t.dataset.tlog]);
+  else if (t.dataset.sd) storeSheet(Number(t.dataset.sd));
   else if (t.dataset.gqr) bulkQr(A.stores.filter(x => x.store.group === t.dataset.gqr).map(x => x.store), t.dataset.gqr);
   else if (t.dataset.gnext != null) groupNext();
   else if (t.dataset.due) { const d = dueList()[t.dataset.due]; api("confirm", {s:d.st.id, who:d.who, level:d.l.n, pin:A.pin}).then(() => { toast("Marked as given."); adminLoad(); }).catch(err => toast(netMsg(err))); }
@@ -3799,7 +3865,7 @@ document.addEventListener("submit", e => {
 if ("serviceWorker" in navigator && /^https:|localhost|127\.0\.0\.1/.test(location.href)) navigator.serviceWorker.register("sw.js").catch(() => {});
 (function boot(){
   const q = new URLSearchParams(location.search);
-  if (!location.search && standalone()) { const last = ls.get("obr_last"); if (last) { location.replace(base() + last); return; } }
+  if (!location.search && standalone() && !onTeamPage()) { const last = ls.get("obr_last"); if (last) { location.replace(base() + last); return; } }
   S.id = q.get("s") || "";
   if (S.id) {
     ls.set("obr_last", "?s=" + encodeURIComponent(S.id));
@@ -3808,11 +3874,11 @@ if ("serviceWorker" in navigator && /^https:|localhost|127\.0\.0\.1/.test(locati
     $("#app").innerHTML = topbar() + `<main class="wrap"><p class="muted" style="margin-top:24px">Loading your salon&hellip;</p></main>`;
     loadStore();
     setInterval(() => { if (!layer.children.length && S.store && S.name && document.visibilityState === "visible" && !(document.activeElement && document.activeElement.id === "gq")) loadStore(true); }, 45000);
-  } else if (q.has("admin")) {
-    ls.set("obr_last", "?admin"); setManifest("team");
-    A.pin = ss.get("obr_pin") || ""; A.pin ? adminLoad() : renderAdminGate();
   } else if (q.has("guide")) {
     renderGuidePage();
+  } else if (q.has("admin") || onTeamPage()) {
+    setManifest("team");
+    A.pin = ss.get("obr_pin") || ""; A.pin ? adminLoad() : renderAdminGate();
   } else { renderLanding(); }
 })();
 </script>
