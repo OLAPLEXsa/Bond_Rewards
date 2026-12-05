@@ -10,9 +10,24 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Bond Rewards">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="manifest" id="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<script>
+/* Each home-screen app gets its own manifest before anything else loads:
+   ?admin = Team app (red O, "Bond Rewards"), ?s=<store> = Salon app (black O, "BR - <store>") */
+(function(){try{
+  var q=new URLSearchParams(location.search),b=location.origin+location.pathname,s=q.get("s");
+  if(!s&&!q.has("admin"))return;
+  var team=!s,nm=null;try{nm=s&&localStorage.getItem("obr_sname_"+s);}catch(e){}
+  var label=team?"Bond Rewards":"BR - "+(nm||"Salon"),start=team?b+"?admin":b+"?s="+encodeURIComponent(s),pre=team?"team":"icon";
+  var ab=function(f){return new URL(f,b).href;};
+  var m={name:label,short_name:label,start_url:start,id:start,scope:b,display:"standalone",background_color:"#F6F4F2",theme_color:"#F6F4F2",
+    icons:[{src:ab(pre+"-192.png"),sizes:"192x192",type:"image/png"},{src:ab(pre+"-512.png"),sizes:"512x512",type:"image/png"},{src:ab(pre+"-maskable-512.png"),sizes:"512x512",type:"image/png",purpose:"maskable"}]};
+  var l=document.createElement("link");l.rel="manifest";l.id="manifest";l.href="data:application/manifest+json,"+encodeURIComponent(JSON.stringify(m));document.head.appendChild(l);
+  document.querySelector('link[rel="apple-touch-icon"]').href=team?"team-touch-icon.png":"apple-touch-icon.png";
+  document.querySelector('meta[name="apple-mobile-web-app-title"]').content=label;
+}catch(e){}})();
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 <script>
@@ -2349,7 +2364,9 @@ h1{font-size:clamp(2.1rem,5.5vw,3.6rem)}h2{font-size:1.5rem}h3{font-size:1.125re
 @media(max-width:560px){.topbar .left.hasback .word{display:none}}
 .pairs{display:grid;grid-template-columns:1fr;gap:0 24px;margin-top:10px}
 @media(min-width:760px){.pairs{grid-template-columns:1fr 1fr}}
-.prow{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--pale);font-size:.9375rem}
+.prow{padding:12px 0;border-bottom:1px solid var(--pale);font-size:.9375rem}
+.prow .pr{display:flex;align-items:center;gap:10px}
+.prow .why{margin:6px 0 0;font-size:.8125rem;color:var(--dark);padding-left:50px}
 .prow img,.prow .noimg{width:40px;height:40px;border-radius:8px;object-fit:contain;mix-blend-mode:multiply;flex:none;background:var(--white)}
 .prow img.photo{object-fit:cover;mix-blend-mode:normal}
 .prow .arrow{font-family:var(--mono);color:var(--red);font-weight:700}
@@ -2573,11 +2590,12 @@ function obrWeek(day) {
   return new Date(d.getTime() - back * 86400000).toISOString().slice(0, 10);
 }
 /* today's hidden mystery product for one store: retail, live, picked by a hash nobody can see */
-function obrMystery(sid, day, salt, products) {
-  var hidden = {}, list = [];
+function obrMystery(sid, day, salt, products, exclude) {
+  var hidden = {}, list = [], ex = exclude || [];
   (products || []).forEach(function (p) { hidden[p.c] = p; });
   OBR_RETAIL.forEach(function (c) { if (!hidden[c] || hidden[c].active !== false) list.push(c); });
   (products || []).forEach(function (p) { if (OBR_RETAIL.indexOf(p.c) < 0 && Number(p.cat) < 4 && p.active !== false) list.push(p.c); });
+  list = list.filter(function (c) { return ex.indexOf(c) < 0; });            /* never a focus or flash product */
   if (!list.length) return '';
   var s = sid + '|' + day + '|' + salt, h = 5381;
   for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
@@ -2596,6 +2614,11 @@ function obrOnStaff(st, name) {
   if (!list.length) return true;                       /* stores set up before staff lists keep working */
   name = String(name || '').toLowerCase();
   return list.some(function (n) { return n.toLowerCase() === name; });
+}
+function obrExclude(st, day) {
+  var ex = (st.focus || []).slice();
+  if (st.flash && st.flash.date === day && st.flash.code) ex.push(st.flash.code);
+  return ex;
 }
 function obrStats(sales, claims, sid, isSvc) {
   var by = {}, T = { units: 0, points: 0, sunits: 0, spoints: 0 }, last = '', prod = {}, today = obrToday(),
@@ -2671,7 +2694,7 @@ function obrHandle(db, req) {
         var today = obrToday(), pts = (st.focus || []).indexOf(code) >= 0 ? 2 : 1, notes = [];
         var fl = st.flash || {};
         if (fl.date === today && fl.code === code && fl.mult > pts) { pts = fl.mult; notes.push('flash x' + fl.mult); }
-        if (code !== 'other' && code === obrMystery(st.id, today, db.pins().admin, db.products())) { pts += 1; notes.push('mystery +1'); }
+        if (code !== 'other' && code === obrMystery(st.id, today, db.pins().admin, db.products(), obrExclude(st, today))) { pts += 1; notes.push('mystery +1'); }
         db.addSale({ id: id, ts: new Date().toISOString(), s: st.id, sn: st.name, k: name.toLowerCase(), n: name,
           c: code, pn: obrClean(req.product, 80), p: pts, v: false, note: notes.join(', ') });
       }
@@ -2701,6 +2724,34 @@ function obrHandle(db, req) {
         pair: OBR_CODE.test(String(pi.pair || '')) ? String(pi.pair) : '', active: pi.active !== false,
         profit: Math.min(100000, Math.max(0, Math.round(Number(pi.profit) || 0))), img: img });
       return { ok: true, products: db.products() };
+    case 'slip':
+      st = find(req.s); if (!st) return fail('This store link is not recognised.');
+      var sn = obrClean(req.stylist, 40).toLowerCase(), ids = (Array.isArray(req.ids) ? req.ids : []).map(String).slice(0, 30), pic = String(req.img || '');
+      if (!/^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+\/=]+$/.test(pic) || pic.length > 45000) return fail('That photo could not be saved. Try again.');
+      var mineIds = db.sales().filter(function (x) { return x.s === st.id && !x.v && (x.k === sn || role()); }).map(function (x) { return x.id; });
+      ids = ids.filter(function (i) { return mineIds.indexOf(i) >= 0; });
+      if (!ids.length) return fail('Those sales could not be found.');
+      db.saveSlip({ id: 'slip-' + Math.random().toString(36).slice(2, 10), s: st.id, ts: new Date().toISOString(), ids: ids, img: pic });
+      return { ok: true, ids: ids };
+    case 'log':
+      st = find(req.s); if (!st) return fail('This store link is not recognised.');
+      var all = !!role(), who = obrClean(req.stylist, 40).toLowerCase();
+      if (!all && !who) return fail('Pick your name first.');
+      var slipped = db.slipIndex();
+      var entries = db.sales().filter(function (x) { return x.s === st.id && (all || x.k === who); })
+        .map(function (x) { return { id: x.id, ts: x.ts, n: x.n, c: x.c, pn: x.pn, p: x.p, v: x.v, note: x.note || '', slip: slipped[x.id] || '' }; })
+        .sort(function (a, b) { return a.ts < b.ts ? 1 : -1; }).slice(0, 400);
+      return { ok: true, log: entries };
+    case 'getSlip':
+      st = find(req.s); if (!st) return fail('This store link is not recognised.');
+      var sl = db.getSlip(String(req.slip || ''));
+      if (!sl || sl.s !== st.id) return fail('Slip not found.');
+      if (!role()) {
+        var me = obrClean(req.stylist, 40).toLowerCase();
+        var own = db.sales().some(function (x) { return sl.ids.indexOf(x.id) >= 0 && x.k === me; });
+        if (!own) return fail('Slip not found.');
+      }
+      return { ok: true, img: sl.img, ts: sl.ts };
     case 'undo':
       st = find(req.s); if (!st) return fail('This store link is not recognised.');
       db.voidSale(String(req.id || ''), st.id);
@@ -2768,35 +2819,35 @@ const POSTER = "data:image/jpeg;base64,/9j//gAQTGF2YzYwLjMxLjEwMgD/2wBDAAgODhAOE
    from the Oct 2026 price list (RSP minus trade price) and the April 2026 Profitability Guide for services */
 const CATS = ["Treat", "Cleanse & Condition", "Style & Protect", "Lash & Brow", "Professional Services"];
 const PRODUCTS = [
- {c:"no3p",pair:"no4",cat:0,profit:460,no:"No.3 Plus",name:"Complete Repair Treatment",for:"All hair types",edu:"An at-home repair treatment, not a conditioner. Reduces breakage and visibly strengthens hair by repairing damage and protecting the hair's structure.",tip:"Ask what they wash with between visits. No.4 and No.5 keep the repair going every wash day."},
- {c:"no0",pair:"no3p",cat:0,profit:355,no:"No.0",name:"Intense Bond Builder",for:"Damaged or chemically treated hair",edu:"Step one of a two-step treatment. Primes hair with the highest dose of OLAPLEX technology in any take-home product. Always followed by No.3 Plus.",tip:"No.0 only goes home with No.3 Plus. Check both are in the bag, then log the No.3 Plus too."},
- {c:"no05",pair:"svc_scalp",cat:0,profit:475,no:"No.0.5",name:"Scalp Longevity Treatment",for:"All scalp and hair types",edu:"A weightless leave-in scalp treatment that immediately hydrates and soothes, and protects against accelerated scalp ageing.",tip:"Offer the pro-only Scalp Rebalancing Concentrate service at their next booking. No.0.5 keeps the results going in between."},
- {c:"rich",pair:"no7",cat:0,profit:490,no:"Rich",name:"Hydration Mask",for:"Medium to coarse, dry hair",edu:"A deeply restorative mask with Biomimetic Cuticle Technology. Locks in hydration and strength for up to 5 washes, with shine and frizz control.",tip:"Dry hair usually meets heat. Add No.7 Bonding Oil for shine and heat protection up to 232°C."},
- {c:"wless",pair:"no4f",cat:0,profit:490,no:"Weightless",name:"Nourishing Mask",for:"Fine to medium hair",edu:"A volumizing mask that adds lightweight hydration and seals the cuticle for 5 washes. Boosts shine and reduces breakage.",tip:"Build the wash day around it with No.4F and No.5F, so volume lasts between masks."},
- {c:"no4",pair:"no5",cat:1,profit:355,no:"No.4",name:"Bond Maintenance Shampoo",for:"All hair types",edu:"A reparative shampoo that relinks broken bonds with every wash, leaving hair stronger, shinier and easier to manage. Colour-safe.",tip:"A shampoo is half a routine. No.5 Conditioner finishes what No.4 starts."},
- {c:"no5",pair:"no3p",cat:1,profit:355,no:"No.5",name:"Bond Maintenance Conditioner",for:"All hair types",edu:"A moisturising, reparative conditioner that relinks broken bonds and helps with split ends and frizz. Colour-safe.",tip:"Maintenance is in place, so add the repair step: No.3 Plus is the at-home treatment to recommend."},
- {c:"no4c",pair:"no3p",cat:1,profit:355,no:"No.4C",name:"Clarifying Shampoo",for:"Hair with buildup or hard-water residue",edu:"A sulfate-free, pH-balanced clarifying shampoo that removes buildup and impurities without stripping hydration.",tip:"Clarified hair is ready for repair. Follow with No.3 Plus, or book an in-salon Broad Spectrum Chelating Treatment."},
- {c:"no4p",pair:"no5p",cat:1,profit:355,no:"No.4P",name:"Blonde Enhancer Toning Shampoo",for:"Blonde, lightened and grey hair",edu:"A concentrated purple shampoo that cleanses, tones and repairs, neutralising brassiness after one use.",tip:"No.5P Toning Conditioner completes the toning duo and keeps lightened hair soft."},
- {c:"no5p",pair:"no3p",cat:1,profit:355,no:"No.5P",name:"Blonde Enhancer Toning Conditioner",for:"Blonde, lightened and grey hair",edu:"The only purple conditioner with patented OLAPLEX Bond Building Technology. Tones, smooths and reduces brassiness.",tip:"Lightened hair needs repair as much as tone. Recommend No.3 Plus between colour appointments."},
- {c:"no4f",pair:"no5f",cat:1,profit:355,no:"No.4F",name:"Fine Bond Maintenance Shampoo",for:"Fine hair",edu:"An ultra-light volumizing shampoo that strengthens and repairs without weighing hair down.",tip:"No.5F Conditioner is the weightless partner. Sell them as a pair."},
- {c:"no5f",pair:"vbdm",cat:1,profit:355,no:"No.5F",name:"Fine Bond Maintenance Conditioner",for:"Fine hair",edu:"A weightless volumizing conditioner that hydrates and detangles, so volume lasts all day.",tip:"Add Volumizing Blow Dry Mist for body, bounce and heat protection at styling."},
- {c:"c4",pair:"c5",cat:1,profit:355,no:"No.4 Curl",name:"Hydrating Curl Shampoo",for:"Curls and coils",edu:"A hydrating shampoo for curls and coils, with OLAPLEX Bond Shaper technology.",tip:"No.5 Curl Hydrating Conditioner finishes the wash day. Style with No.10 for definition that lasts."},
- {c:"c5",pair:"no10",cat:1,profit:355,no:"No.5 Curl",name:"Hydrating Curl Conditioner",for:"Curls and coils",edu:"A hydrating conditioner for curls and coils, with OLAPLEX Bond Shaper technology.",tip:"Finish with No.10 Bond Shaper Curl Defining Gel for definition and frizz control."},
- {c:"no4d",pair:"no7",cat:1,profit:355,no:"No.4D",name:"Dry Shampoo",for:"All hair types and colours",edu:"Leaves scalp and hair feeling just-washed, with no white residue or powdery roots.",tip:"More days between washes means more styling. No.7 Bonding Oil refreshes the ends and adds shine."},
- {c:"no7",pair:"no6",cat:2,profit:355,no:"No.7",name:"Bonding Oil",for:"All hair types",edu:"A highly concentrated, weightless styling oil. Boosts shine, softness and colour vibrancy, tames frizz and protects from heat up to 232°C.",tip:"Show the client how to mix a drop into No.6 Bond Smoother. One demo at the chair often sells both."},
- {c:"no6",pair:"no7",cat:2,profit:355,no:"No.6",name:"Bond Smoother",for:"All hair types, incl. colour-treated",edu:"A leave-in styling crème that smooths frizz for up to 72 hours, hydrates and speeds up blow-drying.",tip:"No.6 and No.7 are made to work together. Suggest Bonding Oil as the finishing step."},
- {c:"no5l",pair:"no7",cat:2,profit:355,no:"No.5L",name:"Moisturize & Mend Leave-In",for:"Dry or dehydrated hair",edu:"A gel-crème leave-in that instantly hydrates and seals split ends, with heat protection up to 232°C.",tip:"Finish the routine with No.7 Bonding Oil for shine on dry ends."},
- {c:"no9",pair:"no3p",cat:2,profit:355,no:"No.9",name:"Bond Protector Nourishing Serum",for:"All hair types",edu:"A weightless, silicone-free serum that shields hair from pollution for 48 hours, with heat protection up to 232°C.",tip:"No.9 protects; No.3 Plus repairs. Together they cover the client between visits."},
- {c:"no10",pair:"c4",cat:2,profit:355,no:"No.10",name:"Bond Shaper Curl Defining Gel",for:"Curls, waves and coils",edu:"An anti-frizz curl gel with flexible medium hold that strengthens curl-forming bonds, with 72-hour frizz control.",tip:"Build the curl wash day with No.4 and No.5 Curl, and offer the pro-only Curl Bond Shaper Treatment at their next visit."},
- {c:"vbdm",pair:"shset",cat:2,profit:355,no:"Volumizing",name:"Blow Dry Mist",for:"All hair types, especially fine",edu:"A reparative blow-dry mist for lasting body and bounce, with heat protection.",tip:"Finish the blow-dry with Shape Set Hairspray to hold the volume. For fine hair, build the routine underneath with No.4F and No.5F."},
- {c:"shset",pair:"vbdm",cat:2,profit:365,no:"Shape Set",name:"Hairspray",for:"All hair types",edu:"A medium-hold hairspray with patented OLAPLEX Bond Technology.",tip:"Prep with Volumizing Blow Dry Mist for body and heat protection, then lock the style in with Shape Set."},
- {c:"lash",pair:"brow",cat:3,profit:785,no:"LashBond",name:"Building Serum",for:"Lashes",edu:"A lightweight lash serum with peptides, OLAPLEX Bond Building Technology, hyaluronic acid and biotin to support the natural lash growth cycle.",tip:"A lash client is a brow client. Introduce BrowBond Building Serum."},
- {c:"brow",pair:"lash",cat:3,profit:785,no:"BrowBond",name:"Building Serum",for:"Brows",edu:"A three-in-one brow serum for fuller, more defined-looking brows, with all-day hold.",tip:"Pair it with LashBond Building Serum for the full eye-area routine."},
- {c:"svc_orig",pair:"no3p",cat:4,profit:180,no:"OLAPLEX Original",name:"No.1 + No.2 in-salon service",for:"Any colour or lightening service",edu:"No.1 Bond Multiplier and No.2 Bond Perfector, added to any colour or lightening service, or as a stand-alone treatment. Professional only.",tip:"Send the repair home. No.3 Plus continues the work between appointments."},
- {c:"svc_chel",pair:"no4c",cat:4,profit:115,no:"Chelating",name:"Broad Spectrum Chelating Treatment",for:"Hard water, chlorine and buildup",edu:"A pro-only purifying treatment that removes minerals, metals, chlorine and buildup to lift the result of every salon service.",tip:"Recommend No.4C Clarifying Shampoo to keep the clean slate going at home."},
- {c:"svc_4in1",pair:"rich",cat:4,profit:154,no:"4-in-1",name:"Bond Intense Moisture Mask",for:"All hair types",edu:"A concentrated in-salon moisture mask with ceramides, oils and amino acids, used with or without a chemical service.",tip:"Keep the moisture going at home: Rich Hydration Mask for medium to coarse hair, Weightless Nourishing Mask for fine hair."},
- {c:"svc_scalp",pair:"no05",cat:4,profit:330,no:"Scalp",name:"Pro Scalp Rebalancing Concentrate",for:"All scalp types, incl. sensitive",edu:"A professional scalp treatment that helps reduce signs of scalp stress from everyday factors or salon services.",tip:"No.0.5 Scalp Longevity Treatment is the take-home care between visits."},
- {c:"svc_curl",pair:"no10",cat:4,profit:911,no:"Curl Pro",name:"Curl Bond Shaper Treatment",for:"Waves, curls and coils",edu:"A professional 3-step service that strengthens curl-shaping bonds for definition, shine, bounce and frizz control after one service.",tip:"No.10 Bond Shaper Curl Defining Gel keeps that definition going on every style day."}
+ {c:"no3p",why:"No.0 is step one, No.3 Plus step two: together they're the complete at-home repair treatment.",pair:"no0",cat:0,profit:460,no:"No.3 Plus",name:"Complete Repair Treatment",for:"All hair types",edu:"An at-home repair treatment, not a conditioner. Reduces breakage and visibly strengthens hair by repairing damage and protecting the hair's structure.",tip:"No.0 is step one of the treatment. Recommend it with No.3 Plus for the complete at-home repair."},
+ {c:"no0",why:"No.0 never goes home alone: No.3 Plus completes the two-step treatment.",pair:"no3p",cat:0,profit:355,no:"No.0",name:"Intense Bond Builder",for:"Damaged or chemically treated hair",edu:"Step one of a two-step treatment. Primes hair with the highest dose of OLAPLEX technology in any take-home product. Always followed by No.3 Plus.",tip:"No.0 only goes home with No.3 Plus. Check both are in the bag, then log the No.3 Plus too."},
+ {c:"no05",why:"The in-salon Pro Scalp treatment kick-starts what No.0.5 maintains at home.",pair:"svc_scalp",cat:0,profit:475,no:"No.0.5",name:"Scalp Longevity Treatment",for:"All scalp and hair types",edu:"A weightless leave-in scalp treatment that immediately hydrates and soothes, and protects against accelerated scalp ageing.",tip:"Offer the pro-only Scalp Rebalancing Concentrate service at their next booking. No.0.5 keeps the results going in between."},
+ {c:"rich",why:"Dry hair usually meets heat: No.7 adds shine and heat protection.",pair:"no7",cat:0,profit:490,no:"Rich",name:"Hydration Mask",for:"Medium to coarse, dry hair",edu:"A deeply restorative mask with Biomimetic Cuticle Technology. Locks in hydration and strength for up to 5 washes, with shine and frizz control.",tip:"Dry hair usually meets heat. Add No.7 Bonding Oil for shine and heat protection up to 232°C."},
+ {c:"wless",why:"Fine hair needs weightless care on every wash day, not just mask day.",pair:"no4f",cat:0,profit:490,no:"Weightless",name:"Nourishing Mask",for:"Fine to medium hair",edu:"A volumizing mask that adds lightweight hydration and seals the cuticle for 5 washes. Boosts shine and reduces breakage.",tip:"Build the wash day around it with No.4F and No.5F, so volume lasts between masks."},
+ {c:"no4",why:"Shampoo and conditioner work as a pair to relink bonds every wash.",pair:"no5",cat:1,profit:355,no:"No.4",name:"Bond Maintenance Shampoo",for:"All hair types",edu:"A reparative shampoo that relinks broken bonds with every wash, leaving hair stronger, shinier and easier to manage. Colour-safe.",tip:"A shampoo is half a routine. No.5 Conditioner finishes what No.4 starts."},
+ {c:"no5",why:"Conditioned hair is ready to style: No.7 adds shine and heat protection.",pair:"no7",cat:1,profit:355,no:"No.5",name:"Bond Maintenance Conditioner",for:"All hair types",edu:"A moisturising, reparative conditioner that relinks broken bonds and helps with split ends and frizz. Colour-safe.",tip:"Finish the routine with No.7 Bonding Oil for shine, softness and heat protection up to 232°C."},
+ {c:"no4c",why:"A clean slate on wash day, fresh roots between washes.",pair:"no4d",cat:1,profit:355,no:"No.4C",name:"Clarifying Shampoo",for:"Hair with buildup or hard-water residue",edu:"A sulfate-free, pH-balanced clarifying shampoo that removes buildup and impurities without stripping hydration.",tip:"Between washes, No.4D Dry Shampoo keeps roots fresh with no white residue."},
+ {c:"no4p",why:"The toning duo: brass neutralised, lightened hair left soft.",pair:"no5p",cat:1,profit:355,no:"No.4P",name:"Blonde Enhancer Toning Shampoo",for:"Blonde, lightened and grey hair",edu:"A concentrated purple shampoo that cleanses, tones and repairs, neutralising brassiness after one use.",tip:"No.5P Toning Conditioner completes the toning duo and keeps lightened hair soft."},
+ {c:"no5p",why:"Lightened hair needs repair as much as tone.",pair:"no3p",cat:1,profit:355,no:"No.5P",name:"Blonde Enhancer Toning Conditioner",for:"Blonde, lightened and grey hair",edu:"The only purple conditioner with patented OLAPLEX Bond Building Technology. Tones, smooths and reduces brassiness.",tip:"Lightened hair needs repair as much as tone. Recommend No.3 Plus between colour appointments."},
+ {c:"no4f",why:"Volume from the shower, then body and heat protection at the blow-dry.",pair:"vbdm",cat:1,profit:355,no:"No.4F",name:"Fine Bond Maintenance Shampoo",for:"Fine hair",edu:"An ultra-light volumizing shampoo that strengthens and repairs without weighing hair down.",tip:"Add Volumizing Blow Dry Mist for body, bounce and heat protection at styling."},
+ {c:"no5f",why:"Weightless conditioning, then lasting body at the blow-dry.",pair:"vbdm",cat:1,profit:355,no:"No.5F",name:"Fine Bond Maintenance Conditioner",for:"Fine hair",edu:"A weightless volumizing conditioner that hydrates and detangles, so volume lasts all day.",tip:"Add Volumizing Blow Dry Mist for body, bounce and heat protection at styling."},
+ {c:"c4",why:"Hydrated curls in the shower, defined curls with No.10.",pair:"no10",cat:1,profit:355,no:"No.4 Curl",name:"Hydrating Curl Shampoo",for:"Curls and coils",edu:"A hydrating shampoo for curls and coils, with OLAPLEX Bond Shaper technology.",tip:"Style with No.10 Bond Shaper Curl Defining Gel for definition and 72-hour frizz control."},
+ {c:"c5",why:"Curls hydrated, then defined with lasting frizz control.",pair:"no10",cat:1,profit:355,no:"No.5 Curl",name:"Hydrating Curl Conditioner",for:"Curls and coils",edu:"A hydrating conditioner for curls and coils, with OLAPLEX Bond Shaper technology.",tip:"Finish with No.10 Bond Shaper Curl Defining Gel for definition and frizz control."},
+ {c:"no4d",why:"Refresh roots with No.4D, revive ends with No.7.",pair:"no7",cat:1,profit:355,no:"No.4D",name:"Dry Shampoo",for:"All hair types and colours",edu:"Leaves scalp and hair feeling just-washed, with no white residue or powdery roots.",tip:"More days between washes means more styling. No.7 Bonding Oil refreshes the ends and adds shine."},
+ {c:"no7",why:"Made to work together: No.6 smooths, No.7 adds shine.",pair:"no6",cat:2,profit:355,no:"No.7",name:"Bonding Oil",for:"All hair types",edu:"A highly concentrated, weightless styling oil. Boosts shine, softness and colour vibrancy, tames frizz and protects from heat up to 232°C.",tip:"Show the client how to mix a drop into No.6 Bond Smoother. One demo at the chair often sells both."},
+ {c:"no6",why:"No.7 is the finishing step after No.6.",pair:"no7",cat:2,profit:355,no:"No.6",name:"Bond Smoother",for:"All hair types, incl. colour-treated",edu:"A leave-in styling crème that smooths frizz for up to 72 hours, hydrates and speeds up blow-drying.",tip:"No.6 and No.7 are made to work together. Suggest Bonding Oil as the finishing step."},
+ {c:"no5l",why:"Moisture sealed in, shine on top.",pair:"no7",cat:2,profit:355,no:"No.5L",name:"Moisturize & Mend Leave-In",for:"Dry or dehydrated hair",edu:"A gel-crème leave-in that instantly hydrates and seals split ends, with heat protection up to 232°C.",tip:"Finish the routine with No.7 Bonding Oil for shine on dry ends."},
+ {c:"no9",why:"No.9 protects from pollution and heat, No.6 smooths frizz for up to 72 hours.",pair:"no6",cat:2,profit:355,no:"No.9",name:"Bond Protector Nourishing Serum",for:"All hair types",edu:"A weightless, silicone-free serum that shields hair from pollution for 48 hours, with heat protection up to 232°C.",tip:"Pair with No.6 Bond Smoother to keep frizz down for up to 72 hours."},
+ {c:"no10",why:"Definition lasts longer on curls washed with No.4 Curl.",pair:"c4",cat:2,profit:355,no:"No.10",name:"Bond Shaper Curl Defining Gel",for:"Curls, waves and coils",edu:"An anti-frizz curl gel with flexible medium hold that strengthens curl-forming bonds, with 72-hour frizz control.",tip:"Build the curl wash day with No.4 and No.5 Curl, and offer the pro-only Curl Bond Shaper Treatment at their next visit."},
+ {c:"vbdm",why:"Volume starts in the shower with No.4F, then the mist holds it.",pair:"no4f",cat:2,profit:355,no:"Volumizing",name:"Blow Dry Mist",for:"All hair types, especially fine",edu:"A reparative blow-dry mist for lasting body and bounce, with heat protection.",tip:"Volume starts in the shower: recommend No.4F Fine Bond Maintenance Shampoo underneath."},
+ {c:"shset",why:"Hold from Shape Set, shine from No.7.",pair:"no7",cat:2,profit:365,no:"Shape Set",name:"Hairspray",for:"All hair types",edu:"A medium-hold hairspray with patented OLAPLEX Bond Technology.",tip:"Finish with a drop of No.7 Bonding Oil for shine and heat protection."},
+ {c:"lash",why:"A lash client is usually a brow client.",pair:"brow",cat:3,profit:785,no:"LashBond",name:"Building Serum",for:"Lashes",edu:"A lightweight lash serum with peptides, OLAPLEX Bond Building Technology, hyaluronic acid and biotin to support the natural lash growth cycle.",tip:"A lash client is a brow client. Introduce BrowBond Building Serum."},
+ {c:"brow",why:"Lashes and brows together: the full eye-area routine.",pair:"lash",cat:3,profit:785,no:"BrowBond",name:"Building Serum",for:"Brows",edu:"A three-in-one brow serum for fuller, more defined-looking brows, with all-day hold.",tip:"Pair it with LashBond Building Serum for the full eye-area routine."},
+ {c:"svc_orig",why:"Protect in the salon, repair at home.",pair:"no3p",cat:4,profit:180,no:"OLAPLEX Original",name:"No.1 + No.2 in-salon service",for:"Any colour or lightening service",edu:"No.1 Bond Multiplier and No.2 Bond Perfector, added to any colour or lightening service, or as a stand-alone treatment. Professional only.",tip:"Send the repair home. No.3 Plus continues the work between appointments."},
+ {c:"svc_chel",why:"Keep the clean slate going at home.",pair:"no4c",cat:4,profit:115,no:"Chelating",name:"Broad Spectrum Chelating Treatment",for:"Hard water, chlorine and buildup",edu:"A pro-only purifying treatment that removes minerals, metals, chlorine and buildup to lift the result of every salon service.",tip:"Recommend No.4C Clarifying Shampoo to keep the clean slate going at home."},
+ {c:"svc_4in1",why:"Keep the moisture going at home.",pair:"rich",cat:4,profit:154,no:"4-in-1",name:"Bond Intense Moisture Mask",for:"All hair types",edu:"A concentrated in-salon moisture mask with ceramides, oils and amino acids, used with or without a chemical service.",tip:"Keep the moisture going at home: Rich Hydration Mask for medium to coarse hair, Weightless Nourishing Mask for fine hair."},
+ {c:"svc_scalp",why:"Take-home care between scalp treatments.",pair:"no05",cat:4,profit:330,no:"Scalp",name:"Pro Scalp Rebalancing Concentrate",for:"All scalp types, incl. sensitive",edu:"A professional scalp treatment that helps reduce signs of scalp stress from everyday factors or salon services.",tip:"No.0.5 Scalp Longevity Treatment is the take-home care between visits."},
+ {c:"svc_curl",why:"Keep the definition going on every style day.",pair:"no10",cat:4,profit:911,no:"Curl Pro",name:"Curl Bond Shaper Treatment",for:"Waves, curls and coils",edu:"A professional 3-step service that strengthens curl-shaping bonds for definition, shine, bounce and frizz control after one service.",tip:"No.10 Bond Shaper Curl Defining Gel keeps that definition going on every style day."}
 ];
 const OTHER = {c:"other",cat:-1,no:"Other",name:"",tip:"Ask what else is in their routine. Every OLAPLEX sale opens the door to the full system."};
 let CUSTOM = [];   // products added or edited in the dashboard; they live in the Sheet's Products tab
@@ -2833,10 +2884,12 @@ function toast(msg){ const t = document.createElement("div"); t.className = "toa
 /* ---------- data layer: Google Sheet, or this device in demo mode ---------- */
 function demoDb(){
   const load = () => { try { return JSON.parse(ls.get("obr_demo")) || {}; } catch(e){ return {}; } };
-  const d = Object.assign({stores:[],sales:[],claims:[],products:[]}, load()), save = () => ls.set("obr_demo", JSON.stringify(d));
+  const d = Object.assign({stores:[],sales:[],claims:[],products:[],slips:[]}, load()), save = () => ls.set("obr_demo", JSON.stringify(d));
   return { pins:()=>({admin:"1234",rep:"0000"}), stores:()=>d.stores, sales:()=>d.sales, claims:()=>d.claims, products:()=>d.products,
     saveStore(st){ const i = d.stores.findIndex(x => x.id === st.id); if (i < 0) d.stores.push(st); else d.stores[i] = st; save(); },
     deleteStore(id){ d.stores = d.stores.filter(x => x.id !== id); save(); },
+    slipIndex(){ const o = {}; d.slips.forEach(x => x.ids.forEach(i => o[i] = x.id)); return o; },
+    saveSlip(o){ d.slips.push(o); save(); }, getSlip(id){ return d.slips.find(x => x.id === id) || null; },
     addSale(o){ d.sales.push(o); save(); }, addClaim(o){ d.claims.push(o); save(); },
     saveProduct(p){ const i = d.products.findIndex(x => x.c === p.c); if (i < 0) d.products.push(p); else d.products[i] = p; save(); },
     voidSale(id, sid){ d.sales.forEach(x => { if (x.id === id && x.s === sid) x.v = true; }); save(); } };
@@ -3051,12 +3104,18 @@ let installEvt = null;
 const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; document.querySelectorAll("[data-install]").forEach(b => b.hidden = false); });
-const installBtn = label => standalone() ? "" : `<button class="chip" data-install ${installEvt || isIOS() ? "" : "hidden"}>${label || "Install app"}</button>`;
+const isPhone = () => isIOS() || /android/i.test(navigator.userAgent);
+const installBtn = label => standalone() ? "" : `<button class="chip" data-install ${installEvt || isPhone() ? "" : "hidden"}>${label || "Install app"}</button>`;
 async function doInstall(){
   if (installEvt) { installEvt.prompt(); try { await installEvt.userChoice; } catch(e){} installEvt = null; document.querySelectorAll("[data-install]").forEach(b => b.hidden = true); return; }
+  const team = !!A.role, name = team ? "Bond Rewards" : "BR - " + (S.store ? S.store.name : "your salon");
+  const steps = isIOS()
+    ? `<li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button (the square with an arrow).</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>`
+    : `<li>Tap the <b>&#8942;</b> menu at the top right of Chrome.</li><li>Tap <b>Add to Home screen</b>, then <b>Install</b>.</li><li>Look for the ${team ? "red" : "black"} O icon called <b>${esc(name)}</b>.</li>`;
   const o = sheet(`<p class="eyebrow">Add to your home screen</p><h2 style="margin:10px 0 12px">Bond Rewards, One Tap Away</h2>
-    <ol style="padding-left:20px;margin:0;line-height:1.9"><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button (the square with an arrow).</li><li>Scroll and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol>
-    <p class="hint">${A.role ? "The red O icon is your Team app: it always opens this dashboard." : "The black O icon opens straight to your salon's page."}</p><div class="acts"><button class="btn" data-x>Got it</button></div>`);
+    <ol style="padding-left:20px;margin:0;line-height:1.9">${steps}</ol>
+    ${isIOS() ? "" : `<p class="hint" style="margin-top:14px"><b>Chrome says it's already installed?</b> An older Bond Rewards app is still on this phone. Press and hold its icon, tap <b>App info</b>, then <b>Uninstall</b>, and try again.</p>`}
+    <p class="hint">${team ? "The red O is your Team app: it always opens this dashboard." : "The black O opens straight to your salon's page."}</p><div class="acts"><button class="btn" data-x>Got it</button></div>`);
   $("[data-x]", o).onclick = () => o.close();
 }
 /* two separate home-screen apps: the Team app (red O) always opens the dashboard,
@@ -3070,7 +3129,8 @@ function setManifest(kind, title){
       start_url: start, scope: base(), id: start, display: "standalone", background_color: "#F6F4F2", theme_color: "#F6F4F2",
       icons: [{src: abs(pre + "-192.png"), sizes: "192x192", type: "image/png"}, {src: abs(pre + "-512.png"), sizes: "512x512", type: "image/png"},
               {src: abs(pre + "-maskable-512.png"), sizes: "512x512", type: "image/png", purpose: "maskable"}]};
-    $("#manifest").href = "data:application/manifest+json," + encodeURIComponent(JSON.stringify(m));
+    let l = $("#manifest"); if (!l) { l = document.createElement("link"); l.rel = "manifest"; l.id = "manifest"; document.head.appendChild(l); }
+    const href = "data:application/manifest+json," + encodeURIComponent(JSON.stringify(m)); if (l.href !== href) l.href = href;
     document.querySelector('link[rel="apple-touch-icon"]').href = team ? "team-touch-icon.png" : "apple-touch-icon.png";
     document.querySelector('meta[name="apple-mobile-web-app-title"]').content = label;
   } catch(e){}
@@ -3122,7 +3182,7 @@ function guideHtml(embedded){
   if (!q && G.cat < 0) h += `
     <section class="card"><p class="eyebrow muted" style="margin:0 0 10px">How the system works</p>
       <div class="system">
-        <div class="card" style="background:var(--grey)"><span class="eyebrow" style="color:var(--red)">Repair</span><h3 style="margin-top:8px">Treat</h3><p class="muted" style="margin:6px 0 0">No.0 + No.3 Plus rebuild broken bonds at home. Masks and No.0.5 add hydration and scalp care.</p></div>
+        <div class="card" style="background:var(--grey)"><span class="eyebrow" style="color:var(--red)">Repair</span><h3 style="margin-top:8px">Treat</h3><p class="muted" style="margin:6px 0 0">No.3 Plus + No.0 rebuild broken bonds at home. Masks and No.0.5 add hydration and scalp care.</p></div>
         <div class="card" style="background:var(--grey)"><span class="eyebrow" style="color:var(--red)">Every wash</span><h3 style="margin-top:8px">Maintain</h3><p class="muted" style="margin:6px 0 0">The No.4 and No.5 families keep relinking bonds in the shower. Pick the one for their hair type.</p></div>
         <div class="card" style="background:var(--grey)"><span class="eyebrow" style="color:var(--red)">Every style</span><h3 style="margin-top:8px">Style &amp; Protect</h3><p class="muted" style="margin:6px 0 0">No.6, No.7, No.9, No.10 and friends protect from heat and frizz while they style.</p></div>
       </div></section>
@@ -3142,7 +3202,7 @@ function pairsHtml(all){
   const ok = new Set(all.map(p => p.c));
   const im = p => imgOf(p) ? `<img src="${imgOf(p)}" alt=""${isPhoto(p) ? ' class="photo"' : ""}>` : `<span class="noimg"></span>`;
   const rows = all.filter(p => p.pair && ok.has(p.pair)).map(p => { const q = prod(p.pair);
-    return `<div class="prow">${im(p)}<span class="grow"><b>${esc(p.no)}</b> <span class="muted">${esc(p.name || "")}</span></span><span class="arrow">&rarr;</span>${im(q)}<span class="grow"><b>${esc(q.no)}</b> <span class="muted">${esc(q.name || "")}</span></span></div>`; });
+    return `<div class="prow"><div class="pr">${im(p)}<span class="grow"><b>${esc(p.no)}</b> <span class="muted">${esc(p.name || "")}</span></span><span class="arrow">&rarr;</span>${im(q)}<span class="grow"><b>${esc(q.no)}</b> <span class="muted">${esc(q.name || "")}</span></span></div><p class="why">${esc(p.why || p.tip || "")}</p></div>`; });
   return rows.length ? `<p class="eyebrow muted" style="margin:18px 0 0">If they buy &rarr; recommend</p><div class="pairs">${rows.join("")}</div>` : "";
 }
 function renderGuidePage(){
@@ -3174,7 +3234,7 @@ function splash(){
 /* ============================================================
    STORE VIEW (Bond Specialists)
    ============================================================ */
-const S = { id:"", store:null, stats:null, name:"", tab:"sell" };
+const S = { id:"", store:null, stats:null, name:"", tab:"sell", pending:[], log:null };
 const blank = () => ({points:0, units:0, spoints:0, sunits:0, thisWeek:0, bestWeek:0});
 const me = () => (S.stats.stylists.find(x => x.key === S.name.toLowerCase()) || blank());
 const claimed = (who, n) => S.stats.claims.some(c => c.who === who && c.level === n);
@@ -3182,7 +3242,7 @@ const flashToday = st => st.flash && st.flash.date === sast() ? st.flash : null;
 const ptsFor = (st, code) => { const f = flashToday(st); let p = st.focus.includes(code) ? 2 : 1; if (f && f.code === code && f.mult > p) p = f.mult; return p; };
 
 async function loadStore(quiet){
-  try { const j = await api("store", {s:S.id}); S.store = j.store; S.stats = j.stats; setManifest("salon", S.store.name);
+  try { const j = await api("store", {s:S.id}); S.store = j.store; S.stats = j.stats; ls.set("obr_sname_" + S.id, S.store.name); setManifest("salon", S.store.name);
     if ((S.store.staff || []).length && S.name && !S.store.staff.some(n => n.toLowerCase() === S.name.toLowerCase())) S.name = "";
     renderStore(); }
   catch(e){ if (!quiet) $("#app").innerHTML = topbar("", {back: isTeam() ? {href: base() + "?admin", label: "Dashboard"} : null}) + `<main class="wrap"><div class="card"><h2>We Couldn't Open This Store</h2><p class="muted">${esc(netMsg(e))}</p><button class="btn" onclick="location.reload()">Try again</button></div></main>`; }
@@ -3216,7 +3276,7 @@ function renderStore(){
   let main = "";
   if (live && fl && flp) main += `<div class="banner flash"><div><p class="eyebrow" style="margin:0 0 4px">Flash challenge &middot; today only</p><b style="font-size:1.125rem">${esc(plabel(flp))} counts ${fl.mult === 3 ? "triple" : "double"}: ${fl.mult} Bonds a sale.</b></div></div>`;
   if (live) main += `<div class="banner mys"><div><p class="eyebrow" style="margin:0 0 4px">Mystery product of the day</p>${mys ? `<b>Found by ${esc(mys.by)}: ${esc(prodName(mys.code, mys.name))}.</b> It earns a bonus Bond on every sale today.` : `One product earns a <b>bonus Bond</b> today. Nobody knows which until someone sells it.`}</div></div>`;
-  main += `<nav class="tabs" role="tablist">` + [["sell","Log a Sale"],["board","Leaderboard"],["rewards","Rewards"],["guide","Guide"]]
+  main += `<nav class="tabs" role="tablist">` + [["sell","Log a Sale"],["mine","My Sales"],["board","Leaderboard"],["rewards","Rewards"],["guide","Guide"]]
       .map(t => `<button role="tab" aria-selected="${S.tab === t[0]}" class="${S.tab === t[0] ? "on" : ""}" data-tab="${t[0]}">${t[1]}</button>`).join("") + `</nav>`;
   if (S.tab === "sell") {
     main += `<p class="muted" style="margin:16px 0 0;font-size:.875rem">Tap what you just sold. Every sale = 1 Bond. Focus items = 2.${st.services ? " Services earn Service Bonds toward their own levels." : ""}</p>`;
@@ -3232,6 +3292,9 @@ function renderStore(){
   } else if (S.tab === "board") {
     main += `<section class="card"><h3 style="margin-bottom:14px">Bond Specialists</h3>${chartHtml(st, S.stats, key)}</section>`;
     if (st.services) main += `<section class="card"><h3 style="margin-bottom:14px">Professional Services</h3>${chartHtml(st, S.stats, key, true)}</section>`;
+  } else if (S.tab === "mine") {
+    main += `<section class="card" id="mylog">${S.log ? logHtml(S.log, false) : `<p class="muted" style="margin:0">Loading your sales&hellip;</p>`}</section>`;
+    if (!S.log) loadLog();
   } else if (S.tab === "rewards") {
     main += rewardsHtml("Your Levels", st.ind, m.points, key);
     if (st.services) main += rewardsHtml("Your Service Levels", st.svc, m.spoints, "S:" + key, "Service Bonds");
@@ -3303,7 +3366,7 @@ async function logSale(code, otherName, ctx){
   renderStore();
   let failed = false, bonus = false;
   const saving = api("sale", {s:S.id, stylist:S.name, code, product:code === "other" ? "Other: " + otherName : plabel(p), id})
-    .then(j => { S.stats = j.stats; bonus = !!(j.stats.mystery && j.stats.mystery.code === code && code !== "other"); })
+    .then(j => { S.stats = j.stats; S.log = null; S.pending.push({id, name: code === "other" ? otherName : plabel(p)}); bonus = !!(j.stats.mystery && j.stats.mystery.code === code && code !== "other"); })
     .catch(e => { failed = true; toast("Not saved. " + netMsg(e)); return loadStore(true); });
   const fl = flashToday(st), isFlash = fl && fl.code === code && fl.mult === pts && pts > (st.focus.includes(code) ? 2 : 1);
   const pairOk = pr && pr.active !== false && pr.c !== code && (pr.cat !== 4 || st.services) && status(st) === "live";
@@ -3316,7 +3379,7 @@ async function logSale(code, otherName, ctx){
       ${pairOk ? `<div class="pair">${imgOf(pr) ? `<img src="${imgOf(pr)}" alt="">` : `<span class="noimg"></span>`}<div class="grow"><p class="eyebrow muted" style="margin:0 0 2px">Pairs with</p><b>${esc(plabel(pr))}</b></div><button class="btn sm" data-pair>Sold it too? +${ptsFor(st, pr.c)}</button></div>` : ""}</div>
     <p class="goal" id="goal">${goalText()}</p>
     <div class="split" style="align-items:center"><button class="btn" data-done>Done</button><button class="link" data-undo>Logged by mistake? Undo</button></div>`,
-    async () => { await saving; renderStore(); if (!failed) celebrate(levelUps(before)); });
+    async () => { await saving; renderStore(); if (!failed) { await slipPrompt(); celebrate(levelUps(before)); } });
   saving.then(() => {
     if (!o.isConnected) { if (bonus) toast("Mystery product! +1 bonus Bond."); return; }
     if (bonus) $("#mys", o).innerHTML = `<div class="mysfound"><p class="eyebrow" style="margin:0 0 4px;color:#ff9a9e">Mystery product of the day</p><b>You found it. +1 bonus Bond.</b></div>`;
@@ -3327,9 +3390,86 @@ async function logSale(code, otherName, ctx){
   if (pb) pb.onclick = async () => { o.remove(); await saving; if (!failed) logSale(pr.c, null, before); else renderStore(); };
   $("[data-undo]", o).onclick = async () => {
     o.remove(); await saving;
-    try { const j = await api("undo", {s:S.id, id}); S.stats = j.stats; toast("Sale removed."); } catch(e){ toast(netMsg(e)); }
+    try { const j = await api("undo", {s:S.id, id}); S.stats = j.stats; S.log = null; S.pending = S.pending.filter(x => x.id !== id); toast("Sale removed."); } catch(e){ toast(netMsg(e)); }
     renderStore();
   };
+}
+/* ---------- till slips: one photo can cover every product on the slip ---------- */
+function shrinkSlip(file){
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => { const im = new Image(); im.onload = () => {
+      const k = Math.min(1, 520 / Math.max(im.width, im.height)), c = document.createElement("canvas");
+      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+      const x = c.getContext("2d"); x.filter = "grayscale(1) contrast(1.15)"; x.drawImage(im, 0, 0, c.width, c.height);
+      let q = .55, out = c.toDataURL("image/jpeg", q);
+      while (out.length > 44000 && q > .2) { q -= .08; out = c.toDataURL("image/jpeg", q); }
+      out.length > 44000 ? rej(new Error("That photo is too big. Try again closer to the slip.")) : res(out);
+    }; im.onerror = () => rej(new Error("That file isn't a photo.")); im.src = r.result; };
+    r.readAsDataURL(file);
+  });
+}
+function slipSheet(items, title){       // items = [{id, name}]; resolves when done or skipped
+  return new Promise(res => {
+    const o = sheet(`<p class="eyebrow" style="color:var(--red)">Till slip</p><h2 style="margin:10px 0 6px">${esc(title || "Add the Slip?")}</h2>
+      <p class="muted" style="margin:0 0 10px">One photo covers everything on the slip. It's saved small, just enough to read.</p>
+      <div class="checks" style="grid-template-columns:1fr">${items.map((it, i) => `<label><input type="checkbox" value="${esc(it.id)}" ${i < 30 ? "checked" : ""}>${esc(it.name)}</label>`).join("")}</div>
+      <div class="acts"><label class="btn red" style="margin:0;font-family:var(--mono);letter-spacing:.06em;font-size:.8125rem">Take or choose photo<input type="file" accept="image/*" hidden data-file></label><button class="link" data-x>Not now</button></div>
+      <p class="hint" data-st></p>`, () => res(false));
+    $("[data-x]", o).onclick = () => o.close();
+    $("[data-file]", o).onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      const ids = [...o.querySelectorAll(".checks input:checked")].map(i => i.value);
+      if (!ids.length) return toast("Tick at least one sale.");
+      $("[data-st]", o).textContent = "Saving the slip…";
+      try { const img = await shrinkSlip(f); await api("slip", {s:S.id, stylist:S.name, ids, img, pin:ss.get("obr_pin") || ""}); o.remove(); toast("Slip saved."); S.log = null; res(true); }
+      catch(err){ $("[data-st]", o).textContent = ""; toast(netMsg(err)); }
+    };
+  });
+}
+async function slipPrompt(){
+  if (!S.pending.length) return;
+  const items = S.pending.slice(); S.pending = [];
+  await slipSheet(items);
+  if (S.tab === "mine") renderStore();
+}
+const fmtTime = ts => { try { return new Date(ts).toLocaleTimeString("en-ZA", {hour:"2-digit", minute:"2-digit", timeZone:"Africa/Johannesburg"}); } catch(e){ return ""; } };
+const fmtDay = ts => { try { return new Date(ts).toLocaleDateString("en-ZA", {weekday:"short", day:"numeric", month:"short", timeZone:"Africa/Johannesburg"}); } catch(e){ return ""; } };
+function logHtml(log, team){
+  if (!log.length) return `<p class="muted" style="margin:0">No sales logged yet.</p>`;
+  const sales = log.filter(x => !/^adjust/.test(x.c) && !x.v), withSlip = sales.filter(x => x.slip).length;
+  let h = `<div class="split" style="align-items:baseline"><h3>${team ? "Sales Log" : "My Sales"}</h3><span class="eyebrow muted">${withSlip} of ${sales.length} with a slip</span></div>`, day = "";
+  log.forEach(x => {
+    const d = fmtDay(x.ts); if (d !== day) { day = d; h += `<p class="eyebrow cat" style="margin:20px 0 4px">${esc(d)}</p>`; }
+    const adj = /^adjust/.test(x.c), name = adj ? x.pn : prodName(x.c, x.pn);
+    const right = x.v ? `<span class="tag off">Undone</span>` : adj ? "" : x.slip ? `<button class="btn ghost sm" data-slip="${esc(x.slip)}">View slip</button>` : `<span class="tag red">No slip</span>${team ? "" : ` <button class="btn ghost sm" data-addslip="${esc(x.id)}">Add slip</button>`}`;
+    h += `<div class="prow" style="display:flex;gap:12px;align-items:center"><span class="rank" style="width:44px">${fmtTime(x.ts)}</span><span class="grow"${x.v ? ' style="text-decoration:line-through;color:var(--dark)"' : ""}>${team ? `<b>${esc(x.n)}</b> &middot; ` : ""}${esc(name)}<br><span class="muted" style="font-size:.8125rem">${x.p > 0 ? "+" : ""}${x.p} Bond${Math.abs(x.p) === 1 ? "" : "s"}${x.note ? " &middot; " + esc(x.note) : ""}</span></span>${right}</div>`;
+  });
+  return h;
+}
+async function loadLog(){
+  try { const j = await api("log", {s:S.id, stylist:S.name}); S.log = j.log; if (S.tab === "mine") { const b = $("#mylog"); if (b) b.innerHTML = logHtml(S.log, false); } }
+  catch(e){ const b = $("#mylog"); if (b) b.innerHTML = `<p class="muted" style="margin:0">${esc(netMsg(e))}</p>`; }
+}
+async function addSlipFor(id){
+  const x = (S.log || []).find(r => r.id === id); if (!x) return;
+  const day = fmtDay(x.ts), items = S.log.filter(r => !r.slip && !r.v && !/^adjust/.test(r.c) && fmtDay(r.ts) === day)
+    .sort((a, b) => (a.id === id ? -1 : b.id === id ? 1 : 0)).map(r => ({id:r.id, name: fmtTime(r.ts) + "  " + prodName(r.c, r.pn)}));
+  if (await slipSheet(items, "Add a Slip")) { S.log = null; renderStore(); }
+}
+async function viewSlip(slip, storeId){
+  const o = sheet(`<p class="eyebrow">Till slip</p><div data-body><p class="muted">Loading&hellip;</p></div><div class="acts"><button class="btn" data-x>Close</button></div>`);
+  $("[data-x]", o).onclick = () => o.close();
+  try { const j = await api("getSlip", {s:storeId || S.id, slip, stylist:S.name, pin:A.pin || ss.get("obr_pin") || ""});
+    $("[data-body]", o).innerHTML = `<p class="muted" style="margin:6px 0 12px">Added ${esc(fmtDay(j.ts))}, ${esc(fmtTime(j.ts))}</p><img src="${j.img}" alt="Till slip" style="width:100%;border-radius:12px;border:1px solid var(--line)">`; }
+  catch(e){ $("[data-body]", o).innerHTML = `<p class="muted">${esc(netMsg(e))}</p>`; }
+}
+async function teamLog(x){
+  const o = sheet(`<p class="eyebrow">${esc(x.store.name)}</p><div data-body><p class="muted">Loading the sales log&hellip;</p></div><div class="acts"><button class="btn" data-x>Close</button></div>`, null, true);
+  $("[data-x]", o).onclick = () => o.close();
+  try { const j = await api("log", {s:x.store.id, pin:A.pin}); $("[data-body]", o).innerHTML = logHtml(j.log, true);
+    o.addEventListener("click", e => { const b = e.target.closest("[data-slip]"); if (b) { e.stopPropagation(); viewSlip(b.dataset.slip, x.store.id); } }, true); }
+  catch(e){ $("[data-body]", o).innerHTML = `<p class="muted">${esc(netMsg(e))}</p>`; }
 }
 async function confirmReward(who, level){
   let pin = ss.get("obr_pin") || await askPin("For your OLAPLEX rep", "Your rep confirms the reward once it has been handed over.");
@@ -3371,43 +3511,74 @@ function renderAdmin(){
     <div class="card"><p class="eyebrow muted" style="margin:0 0 6px">Sales logged</p><div class="big">${tot.u}</div></div>
     <div class="card"><p class="eyebrow muted" style="margin:0 0 6px">Bond Specialists</p><div class="big">${tot.s}</div></div></div>
     <div class="acts">${isAdmin ? `<button class="btn" data-new>Add a store</button><button class="btn ghost" data-products>Products &amp; services</button>` : ""}<button class="btn ghost" data-refresh>Refresh</button><a class="btn ghost" href="?guide">Product guide</a></div>`;
-  h += `<section class="card"><h3>Rewards To Hand Over ${due.length ? `<span class="tag solid">${due.length}</span>` : ""}</h3>` + (due.length ? `<ul class="list">` + due.map((d, i) =>
-    `<li><span class="grow"><b>${esc(d.label)}</b> &middot; ${esc(d.st.name)}<br><span class="muted" style="font-size:.875rem">Level ${d.l.n}: ${esc(d.l.r || "reward")}${d.extra || ""}</span></span><button class="btn ghost sm" data-due="${i}">Mark given</button></li>`).join("") + `</ul>`
-    : `<p class="muted" style="margin:8px 0 0">Nothing outstanding.</p>`) + `</section>`;
   const groups = {};
   A.stores.forEach(x => { if (x.store.group) (groups[x.store.group] = groups[x.store.group] || []).push(x); });
   const gk = Object.keys(groups).sort();
   if (gk.length) h += `<p class="eyebrow cat">Groups</p><div class="auto">` + gk.map(g => {
     const rows = groups[g].slice().sort((a, b) => b.stats.points - a.stats.points);
-    return `<section class="card"><div class="split" style="align-items:baseline"><h3>${esc(g)}</h3><span class="eyebrow muted">Bonds per store</span></div>` + colsHtml(rows.map((x, i) => {
+    return `<section class="card"><div class="split" style="align-items:baseline"><h3>${esc(g)}</h3><button class="btn ghost sm" data-gqr="${esc(g)}">QR codes</button></div><p class="eyebrow muted" style="margin:6px 0 0">Bonds per store</p>` + colsHtml(rows.map((x, i) => {
       const n = x.stats.stylists.length;
       return {name:x.store.name, value:x.stats.points, hi:i === 0, lo:i > 0, sub:`${n ? (x.stats.points / n).toFixed(1) : "0"} avg / person`};
     }), []) + `</section>`;
   }).join("") + `</div>`;
+  h += `<section class="card"><h3>Rewards To Hand Over ${due.length ? `<span class="tag solid">${due.length}</span>` : ""}</h3>` + (due.length ? `<ul class="list">` + due.map((d, i) =>
+    `<li><span class="grow"><b>${esc(d.label)}</b> &middot; ${esc(d.st.name)}<br><span class="muted" style="font-size:.875rem">Level ${d.l.n}: ${esc(d.l.r || "reward")}${d.extra || ""}</span></span><button class="btn ghost sm" data-due="${i}">Mark given</button></li>`).join("") + `</ul>`
+    : `<p class="muted" style="margin:8px 0 0">Nothing outstanding.</p>`) + `</section>`;
   h += `<p class="eyebrow cat">Stores</p>` + (A.stores.length ? `<div class="auto three">` + A.stores.map(({store:st, stats}, i) => {
     const top = stats.stylists[0], L = lvls(st.ind), ended = status(st) === "ended";
     return `<section class="card"><div class="split" style="align-items:flex-start"><div class="grow"><h3>${esc(st.name)}</h3><p class="muted" style="margin:6px 0 0;font-size:.875rem">${st.group ? esc(st.group) + " &middot; " : ""}${esc(st.area || "")}${st.area ? " &middot; " : ""}${stats.stylists.length} Bond Specialist${stats.stylists.length === 1 ? "" : "s"}${top ? " &middot; top: " + esc(top.name) : ""}</p></div>
       <div style="text-align:right"><div class="num">${stats.points}</div><span class="eyebrow muted">Bonds</span></div></div>
       <div class="meta" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:12px">${statusTag(st)}${clockPill(st)}${mysteryOn(st) ? `<span class="tag">Mystery prize</span>` : ""}${st.flash ? `<span class="tag red">Flash ${fmtDate(st.flash.date)}</span>` : ""}${ended ? `<span class="tag solid">Wrap ready</span>` : ""}</div>
       <p style="font-size:.875rem;margin:10px 0 0">${L.map(l => `L${l.n}: ${l.t}`).join(" &middot; ") || "No levels set"}${datesText(st) ? `<br><span class="muted">${esc(datesText(st))}</span>` : ""}</p>
-      <div class="acts"><button class="btn sm" data-qr="${i}">Link &amp; QR</button><button class="btn ${ended ? "red" : "ghost"} sm" data-wrap="${i}">Owner wrap</button><button class="btn ghost sm" data-spec="${i}">Specialists</button><a class="btn ghost sm" href="${esc(storeUrl(st.id))}">Store page</a>${isAdmin ? `<button class="btn ghost sm" data-edit="${i}">Edit</button>` : ""}</div></section>`;
+      <div class="acts"><button class="btn sm" data-qr="${i}">Link &amp; QR</button><button class="btn ${ended ? "red" : "ghost"} sm" data-wrap="${i}">Owner wrap</button><button class="btn ghost sm" data-spec="${i}">Specialists</button><button class="btn ghost sm" data-tlog="${i}">Sales log</button><a class="btn ghost sm" href="${esc(storeUrl(st.id))}">Store page</a>${isAdmin ? `<button class="btn ghost sm" data-edit="${i}">Edit</button>` : ""}</div></section>`;
   }).join("") + `</div>` : `<section class="card"><p class="muted" style="margin:0">No stores yet. ${isAdmin ? "Add your first store to get its link and QR code." : ""}</p></section>`);
   $("#app").innerHTML = h + `</main>`;
   window.scrollTo(0, y);
 }
-function storeForm(st){
+/* new incentive: group first. A group gets a pop-up for its store names, then one shared setup */
+function newStore(){
+  const groups = [...new Set(A.stores.map(x => x.store.group).filter(Boolean))];
+  const o = sheet(`<p class="eyebrow">New incentive</p><h2 style="margin:10px 0 6px">Group or Single Salon?</h2>
+    <form id="ng"><label for="ngg">Group (optional)</label><input id="ngg" type="text" maxlength="40" list="nglist" placeholder="e.g. ARC"><datalist id="nglist">${groups.map(g => `<option value="${esc(g)}">`).join("")}</datalist>
+    <p class="hint">Fill in a group to set up several stores at once. Leave it blank for one salon.</p>
+    <div class="acts"><button class="btn">Next</button><button type="button" class="link" data-x>Cancel</button></div></form>`);
+  $("[data-x]", o).onclick = () => o.close();
+  $("#ng", o).addEventListener("submit", e => { e.preventDefault(); const g = obrClean($("#ngg", o).value, 40); o.remove();
+    if (!g) return storeForm(null);
+    const o2 = sheet(`<p class="eyebrow">${esc(g)}</p><h2 style="margin:10px 0 6px">Which Stores?</h2>
+      <label for="gst">Store names (one per line)</label><textarea id="gst" rows="6" placeholder="Sandton&#10;Rosebank&#10;Menlyn"></textarea>
+      <div class="acts"><button class="btn" data-gnext>Next</button><button class="link" data-x>Cancel</button></div>`);
+    o2.dataset.group = g; $("[data-x]", o2).onclick = () => o2.close(); setTimeout(() => $("#gst", o2).focus(), 50);
+  });
+}
+function groupNext(){
+  const o = [...layer.querySelectorAll(".overlay")].pop(); if (!o || !o.dataset.group) return;
+  const names = obrStaff($("#gst", o).value), g = o.dataset.group;
+  if (!names.length) return toast("Add at least one store name.");
+  o.remove(); storeForm(null, {bulk:names, group:g});
+}
+function bulkQr(stores, title){
+  const o = sheet(`<p class="eyebrow">${esc(title || "New stores")}</p><h2 style="margin:10px 0 12px">Store Links &amp; QR Codes</h2><ul class="list">` +
+    stores.map((st, i) => `<li><span class="grow"><b>${esc(st.name)}</b><br><span class="muted" style="font-size:.8125rem;word-break:break-all">${esc(storeUrl(st.id))}</span></span><button class="btn sm" data-bq="${i}">QR</button></li>`).join("") +
+    `</ul><div class="acts"><button class="btn ghost" data-x>Done</button></div>`);
+  $("[data-x]", o).onclick = () => o.close();
+  o.addEventListener("click", e => { const b = e.target.closest("[data-bq]"); if (b) qrSheet(stores[b.dataset.bq]); });
+}
+function storeForm(st, opts){
+  opts = opts || {}; const bulk = opts.bulk || null;
   const isNew = !st;
   st = st || {name:"", area:"", active:true, ind:[{},{},{}], team:[{},{},{}], focus:["no7"], services:false, other:"", svc:[{},{},{}], group:"", from:"", to:"", mystery:false, flash:null, staff:[]};
+  if (opts.group) st.group = opts.group;
   const cat = catalog(), fl = st.flash || {};
   const chk = p => `<label><input type="checkbox" name="focus" value="${esc(p.c)}" ${st.focus.includes(p.c) ? "checked" : ""}>${esc(plabel(p))}</label>`;
   const ph = ["e.g. 10 OLAPLEX samples", "e.g. 1 full-size No.7 Bonding Oil", "e.g. Shopping voucher"];
   const rows = (k, a) => [0,1,2].map(i => `<div class="lrow"><input type="number" min="0" inputmode="numeric" name="${k}t${i}" value="${a[i] && a[i].t ? a[i].t : ""}" placeholder="Bonds" aria-label="Level ${i+1} target"><input type="text" maxlength="120" name="${k}r${i}" value="${esc(a[i] && a[i].r || "")}" placeholder="Level ${i+1} reward, ${ph[i]}" aria-label="Level ${i+1} reward"></div>`).join("");
-  const o = sheet(`<p class="eyebrow">${isNew ? "New store" : "Edit store"}</p><form id="sf">
-    <label for="sn">Store name</label><input id="sn" name="name" type="text" maxlength="60" value="${esc(st.name)}" required>
+  const o = sheet(`<p class="eyebrow">${bulk ? "New group incentive" : isNew ? "New store" : "Edit store"}</p><form id="sf">
     <label for="sg">Group (optional)</label><input id="sg" name="group" type="text" maxlength="40" list="glist" value="${esc(st.group || "")}" placeholder="e.g. ARC"><datalist id="glist">${[...new Set(A.stores.map(x => x.store.group).filter(Boolean))].map(g => `<option value="${esc(g)}">`).join("")}</datalist>
+    ${bulk ? `<label>Stores</label><p style="margin:0">${bulk.map(esc).join(" &middot; ")}</p><p class="hint">Same setup for all ${bulk.length} stores. Fine-tune any store later with Edit, and add each store's staff there.</p>` : `<label for="sn">Store name</label><input id="sn" name="name" type="text" maxlength="60" value="${esc(st.name)}" required>`}
     <label for="sa">Area or rep (optional)</label><input id="sa" name="area" type="text" maxlength="60" value="${esc(st.area)}">
-    <label for="sst">Bond Specialists at this salon (one name per line)</label><textarea id="sst" name="staff" rows="4" placeholder="Thandi M&#10;Lerato K">${esc((st.staff || []).join("\n"))}</textarea>
-    <p class="hint">Only these names can log sales. Add new staff here any time.</p>
+    ${bulk ? "" : `<label for="sst">Bond Specialists at this salon (one name per line)</label><textarea id="sst" name="staff" rows="4" placeholder="Thandi M&#10;Lerato K">${esc((st.staff || []).join("\n"))}</textarea>
+    <p class="hint">Only these names can log sales. Leave blank and staff type their own name; add the list any time.</p>`}
     <label>Valid from and until (optional)</label><div class="lrow" style="grid-template-columns:1fr 1fr"><input type="date" name="from" value="${esc(st.from || "")}" aria-label="Valid from"><input type="date" name="to" value="${esc(st.to || "")}" aria-label="Valid until"></div>
     <label>Each Bond Specialist: Bonds to sell, and the reward</label>${rows("i", st.ind)}
     <div class="checks" style="grid-template-columns:1fr;margin-top:6px"><label><input type="checkbox" name="mystery" ${st.mystery ? "checked" : ""}>Mystery prize teaser: tell staff a mystery prize is coming when they reach Level 3</label></div>
@@ -3424,7 +3595,7 @@ function storeForm(st){
     <label>Service levels: Service Bonds to sell, and the reward</label>${rows("s", st.svc || [])}
     <label>Focus services (count double)</label><div class="checks">${cat.filter(p => p.cat === 4).map(chk).join("")}</div>
     <div class="checks" style="margin-top:12px;grid-template-columns:1fr"><label><input type="checkbox" name="active" ${st.active ? "checked" : ""}>Incentive is live</label></div>
-    <div class="acts"><button class="btn">Save store</button><button type="button" class="link" data-x>Cancel</button>${isNew ? "" : `<button type="button" class="link danger" data-del style="margin-left:auto">Delete store</button>`}</div></form>`);
+    <div class="acts"><button class="btn">${bulk ? `Create ${bulk.length} stores` : "Save store"}</button><button type="button" class="link" data-x>Cancel</button>${isNew ? "" : `<button type="button" class="link danger" data-del style="margin-left:auto">Delete store</button>`}</div></form>`);
   $("[data-x]", o).onclick = () => o.close();
   const del = $("[data-del]", o);
   if (del) del.onclick = async () => {
@@ -3442,12 +3613,18 @@ function storeForm(st){
     if (f.get("fdate") && !f.get("fcode")) return toast("Pick a product for the flash challenge.");
     const flash = f.get("fdate") && f.get("fcode") ? {date:f.get("fdate"), code:f.get("fcode"), mult:Number(f.get("fmult"))} : null;
     btn.disabled = true;
+    const cfg = {area:f.get("area"), active:f.get("active") === "on", ind, team:lv("t"), focus:f.getAll("focus"),
+      services:f.get("services") === "on", other:f.get("other"), svc, group:f.get("group"), from:f.get("from"), to:f.get("to"), mystery:f.get("mystery") === "on", flash};
     try {
-      const j = await api("saveStore", {pin:A.pin, store:{id:st.id, name:f.get("name"), area:f.get("area"), active:f.get("active") === "on", ind, team:lv("t"), focus:f.getAll("focus"),
-        services:f.get("services") === "on", other:f.get("other"), svc, group:f.get("group"), from:f.get("from"), to:f.get("to"),
-        mystery:f.get("mystery") === "on", flash, staff:String(f.get("staff") || "").split("\n")}});
-      o.remove(); await adminLoad(); if (isNew) qrSheet(j.store);
-    } catch(err){ btn.disabled = false; toast(netMsg(err)); }
+      if (bulk) {
+        const made = [];
+        for (let i = 0; i < bulk.length; i++) { btn.textContent = `Creating ${i + 1} of ${bulk.length}…`; made.push((await api("saveStore", {pin:A.pin, store:Object.assign({}, cfg, {name:bulk[i], staff:[]})})).store); }
+        o.remove(); await adminLoad(); bulkQr(made, cfg.group);
+      } else {
+        const j = await api("saveStore", {pin:A.pin, store:Object.assign({}, cfg, {id:st.id, name:f.get("name"), staff:String(f.get("staff") || "").split("\n")})});
+        o.remove(); await adminLoad(); if (isNew) qrSheet(j.store);
+      }
+    } catch(err){ btn.disabled = false; btn.textContent = bulk ? `Create ${bulk.length} stores` : "Save store"; toast(netMsg(err)); }
   });
 }
 function specSheet(x){
@@ -3596,7 +3773,7 @@ document.addEventListener("click", e => {
   else if (t.id === "who") { S.name = ""; renderWho(); }
   else if (t.dataset.name) setName(t.dataset.name);
   else if (t.dataset.confirm) confirmReward(t.dataset.confirm, Number(t.dataset.l));
-  else if ("new" in t.dataset) storeForm();
+  else if ("new" in t.dataset) newStore();
   else if ("refresh" in t.dataset) adminLoad();
   else if ("install" in t.dataset) doInstall();
   else if (t.dataset.gcat != null) { G.cat = Number(t.dataset.gcat); refreshGuide(); }
@@ -3607,6 +3784,11 @@ document.addEventListener("click", e => {
   else if ("products" in t.dataset) productsSheet();
   else if ("remove" in t.dataset) removeBond();
   else if ("shareme" in t.dataset) shareProgress();
+  else if (t.dataset.addslip) addSlipFor(t.dataset.addslip);
+  else if (t.dataset.slip && !t.closest(".overlay")) viewSlip(t.dataset.slip);
+  else if (t.dataset.tlog) teamLog(A.stores[t.dataset.tlog]);
+  else if (t.dataset.gqr) bulkQr(A.stores.filter(x => x.store.group === t.dataset.gqr).map(x => x.store), t.dataset.gqr);
+  else if (t.dataset.gnext != null) groupNext();
   else if (t.dataset.due) { const d = dueList()[t.dataset.due]; api("confirm", {s:d.st.id, who:d.who, level:d.l.n, pin:A.pin}).then(() => { toast("Marked as given."); adminLoad(); }).catch(err => toast(netMsg(err))); }
 });
 document.addEventListener("input", e => { if (e.target.id === "gq") { G.q = e.target.value; refreshGuide(); } });
