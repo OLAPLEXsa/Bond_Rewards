@@ -2413,11 +2413,29 @@ h1{font-size:clamp(2.1rem,5.5vw,3.6rem)}h2{font-size:1.5rem}h3{font-size:1.125re
 .layout{display:grid;gap:0;grid-template-columns:minmax(0,1fr)}
 .layout>*{min-width:0}
 @media(min-width:980px){.layout{grid-template-columns:minmax(320px,380px) minmax(0,1fr);gap:28px;align-items:start}.layout>aside{position:sticky;top:64px}}
-.tabs{display:flex;gap:22px;border-bottom:1px solid var(--line);margin-top:22px;overflow-x:auto;scrollbar-width:none}
-.tabs::-webkit-scrollbar{display:none}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
 @media(min-width:980px){.layout .tabs{margin-top:14px}}
-.tabs button{background:none;border:0;padding:12px 0;font-family:var(--mono);font-size:.75rem;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--dark);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
-.tabs button.on{color:var(--black);border-color:var(--red)}
+.tabs button{background:var(--white);border:1px solid var(--line);border-radius:999px;min-height:44px;padding:0 16px;font-family:var(--mono);font-size:.75rem;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--black);white-space:nowrap;transition:transform .1s ease-out,background .15s}
+.tabs button:active{transform:scale(.97)}
+.tabs button.on{background:var(--black);border-color:var(--black);color:var(--white)}
+/* level rings (personal tiers) */
+.rings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:20px 0 18px;text-align:center}
+.ring{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}
+.ring .dial{position:relative;width:100%;max-width:104px;aspect-ratio:1}
+.ring svg{width:100%;height:100%;transform:rotate(-90deg);display:block}
+.ring .bg{fill:none;stroke:var(--pale);stroke-width:10}
+.ring .fg{fill:none;stroke:var(--red);stroke-width:10;stroke-linecap:round}
+.ring.anim .fg{animation:ringIn 1s cubic-bezier(.2,.8,.2,1) both}
+@keyframes ringIn{from{stroke-dashoffset:var(--full)}}
+.ring .mid{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.05}
+.ring .mid b{font-size:1.5rem;font-weight:800;letter-spacing:-.02em}
+.ring .mid small{font-family:var(--mono);font-size:.625rem;letter-spacing:.06em;color:var(--dark);text-transform:uppercase}
+.ring.done .mid b{font-size:1.75rem}
+.ring .lv{font-family:var(--mono);font-size:.6875rem;letter-spacing:.08em;text-transform:uppercase;font-weight:500}
+.ring .rw{font-size:.75rem;color:var(--dark);line-height:1.3;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ring.sm .dial{max-width:78px}
+.ring.sm .mid b{font-size:1.125rem}
+@media(prefers-reduced-motion:reduce){.ring.anim .fg{animation:none}}
 .cat{margin:28px 0 10px}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 @media(min-width:560px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
@@ -2948,6 +2966,17 @@ const nextLvl = (a, pts) => lvls(a).find(l => pts < l.t);
 /* mystery Level 3 reward: hidden until that person reaches Level 2 */
 function rewardOf(st, arr, n){ const L = (arr || [])[n - 1] || {}; return {hidden:false, text:L.r || "Reward to be confirmed"}; }
 const mysteryOn = st => !!st.mystery && (((st.ind || [])[2] || {}).t > 0);
+/* Discovery-style rings: each level fills from zero to its own target, so every sale moves all of them */
+function ringsHtml(st, a, pts, small, key){
+  const L = lvls(a); if (!L.length) return "";
+  const C = 2 * Math.PI * 42, prev = (S.ringPrev = S.ringPrev || {})[key], from = prev == null ? 0 : prev; S.ringPrev[key] = pts;
+  return `<div class="rings" role="list" style="grid-template-columns:repeat(${L.length},minmax(0,1fr));max-width:${L.length * 120}px">` + L.map(l => {
+    const p = Math.max(0, Math.min(1, pts / l.t)), done = pts >= l.t, off = C * (1 - p), p0 = Math.max(0, Math.min(1, from / l.t)), anim = p0 !== p;
+    const mid = done ? `<b>&#10003;</b><small>Unlocked</small>` : `<b>${Math.max(0, pts)}</b><small>of ${l.t}</small>`;
+    return `<div class="ring${done ? " done" : ""}${small ? " sm" : ""}${anim ? " anim" : ""}" role="listitem" aria-label="Level ${l.n}: ${Math.max(0, pts)} of ${l.t}${done ? ", unlocked" : ""}">
+      <div class="dial"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="bg" cx="50" cy="50" r="42"/><circle class="fg" cx="50" cy="50" r="42" style="stroke-dasharray:${C.toFixed(1)};stroke-dashoffset:${off.toFixed(1)};--full:${(C * (1 - p0)).toFixed(1)}"${p === 0 && p0 === 0 ? ' stroke-opacity="0"' : ""}/></svg><div class="mid">${mid}</div></div>
+      <span class="lv">Level ${l.n}</span>${small ? "" : `<span class="rw">${esc(rewardOf(st, a, l.n).text)}</span>`}</div>`; }).join("") + `</div>`;
+}
 function progressHtml(a, pts, unit){
   const L = lvls(a); if (!L.length) return "";
   const max = L[L.length-1].t, pct = Math.min(100, Math.max(0, pts) / max * 100);
@@ -3280,7 +3309,7 @@ function renderStore(){
   /* left column: your numbers and the stakes */
   let side = `<section class="card"><div class="split"><div><p class="eyebrow muted" style="margin:0 0 6px">Your Bonds</p><div class="big">${m.points}</div></div>
       <p class="muted" style="margin:0;text-align:right;font-size:.875rem">${m.units} sold</p></div>
-      ${progressHtml(st.ind, m.points)}
+      ${ringsHtml(st, st.ind, m.points, false, S.id + key)}
       <p style="margin:0">${nx ? `<b>${bonds(nx.t - m.points)}</b> to Level ${nx.n}: ${esc(rewardOf(st, st.ind, nx.n, m.points).text)}` : (lvls(st.ind).length ? "<b>Every level unlocked.</b> Keep selling for the salon total." : "Every product you sell earns Bonds.")}</p>`;
   const rv = rivalText(S.stats.stylists, key), wk = weekText(m);
   if (mysteryOn(st)) side += `<div class="stake"><span class="ico">Mystery</span><span>${m.points >= st.ind[2].t ? "You made Level 3. Your <b>mystery prize</b> is on its way." : "Reach Level 3 and a <b>mystery prize</b> is coming your way."}</span></div>`;
@@ -3288,8 +3317,8 @@ function renderStore(){
   if (wk) side += `<div class="stake"><span class="ico">Your best</span><span>${wk}</span></div>`;
   side += (m.points > 0 || m.spoints > 0 ? `<div class="acts"><button class="btn red sm" data-shareme>Share my progress</button><button class="link muted" data-remove style="font-size:.8125rem">Remove 1 Bond</button></div>` : "") + `</section>`;
   if (st.services) side += `<section class="card"><div class="split"><div><p class="eyebrow muted" style="margin:0 0 6px">Your Service Bonds</p><div class="big mid">${m.spoints}</div></div>
-      <p class="muted" style="margin:0;text-align:right;font-size:.875rem">${m.sunits} service${m.sunits === 1 ? "" : "s"}</p></div>${progressHtml(st.svc, m.spoints, "Service Bonds")}
-      <p style="margin:0">${snx ? `<b>${snx.t - m.spoints} Service Bonds</b> to Service Level ${snx.n}: ${esc(rewardOf(st, st.svc, snx.n, m.spoints).text)}` : (lvls(st.svc).length ? "<b>Every service level unlocked.</b>" : "Every professional service earns Service Bonds.")}</p></section>`;
+      <p class="muted" style="margin:0;text-align:right;font-size:.875rem">${m.sunits} service${m.sunits === 1 ? "" : "s"}</p></div>${ringsHtml(st, st.svc, m.spoints, true, S.id + key + ":s")}
+      <p style="margin:0">${snx ? `<b>${snx.t - m.spoints} Service Bond${snx.t - m.spoints === 1 ? "" : "s"}</b> to Service Level ${snx.n}: ${esc(rewardOf(st, st.svc, snx.n, m.spoints).text)}` : (lvls(st.svc).length ? "<b>Every service level unlocked.</b>" : "Every professional service earns Service Bonds.")}</p></section>`;
   if (hasTeam) side += `<section class="card"><div class="split"><div><p class="eyebrow muted" style="margin:0 0 6px">Salon Total</p><div class="big mid">${S.stats.points}</div></div>
       <p class="muted" style="margin:0;text-align:right;font-size:.875rem">${tnx ? `${bonds(tnx.t - S.stats.points)} to team Level ${tnx.n}` : "All team levels unlocked"}</p></div>${progressHtml(st.team, S.stats.points)}</section>`;
   /* right column: today's surprises, then the tabs */
